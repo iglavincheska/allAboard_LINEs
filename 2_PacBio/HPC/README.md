@@ -1,15 +1,12 @@
 # Variant pipeline (FINAL) — SNPs, SVs and 5mC of the experimental-evolution lines
 
-SLURM pipeline (same layout as `assembly_pipeline/FINAL`), rebuilt from `postevol_snakemake` and reduced to the three
-outputs used in the paper. **Not run yet** (scripts syntax-checked; `novel_variants.py`, `read_qc.py`, `summary_table.py` tested on mock data).
-
 Every sample of a strain (WT ancestor, dim2 parent, 18 °C evolved populations and single colonies; `samples.tsv`,
-36 samples = parents + 18 °C archives of the 4 strains used previously (4 contaminated archives excluded, see `excluded_samples.tsv`) in `p958/6_postEvol_PacBio_analyses/1_postevol_analyses/0_raw_data` (sample id = archive name without `_clean.tar`); no 28 °C, no ISY92) is mapped to the **WT-ancestor assembly** of the strain (`strains.tsv`).
+36 samples = parents + 18 °C archives of the 4 strains used previously is mapped to the **WT-ancestor assembly** of the strain (`strains.tsv`).
 
 | step | script | what | output (`$WORK` = `/cluster/scratch/iglavinchesk/PacBio_pipeline_v2/results`) |
 |---|---|---|---|
 | 00 | `00_make_archive_table.sh` (login node) | draft `sample_archives.tsv`: all `*_clean.tar` under RAW_ROOT; `<sample>_clean.tar` assigned automatically, the rest listed in `sample_archives.unmatched.txt` for manual assignment (BMK sampleName_clientId tables) | `sample_archives.tsv` |
-| 01 | `01_reference.slurm.sh` (array: 4 strains) | copy WT-ancestor assembly; stop if a chromosome is > 50 % N; append IPO323 mt as decoy `mt`; faidx, GATK dict, pbmm2 index; exclusion BED = `mt` + `exclude_regions/<strain>.bed` | `refs/` |
+| 01 | `01_reference.slurm.sh` (array: 4 strains) | copy WT-ancestor assembly; stop if a chromosome is > 50 % N; append IPO323 mt as decoy `mt`; faidx, GATK dict, pbmm2 index | `refs/` |
 | 02 | `02_ccs_bam.slurm.sh` (40 samples) | for every archive of the sample (`sample_archives.tsv`): copy to scratch, md5 check against `data_md5.renamed.txt`, extract `*.ccs.bam`, delete the copy; concatenate all SMRT cells; read-count and MM-tag checks; **read QC** (`scripts/read_qc.py`: reads, yield, mean/N50 length, read QV from `rq`, % ≥ Q20/Q30, % reads with 5mC tags) | `01_ccs/<s>.ccs.bam`, `.ccs.stats.tsv`, `.read_qc.tsv` |
 | 03 | `03_align.slurm.sh` | `pbmm2 align --preset HIFI --sort`; read group ID = SM = sample; **mapping QC** (flagstat; `samtools coverage`: depth, breadth, reads on mt decoy) | `02_align/<s>.bam`, `.flagstat.txt`, `.coverage.tsv` |
 | 04 | `04_5mC.slurm.sh` | `aligned_bam_to_cpg_scores --modsites-mode reference --pileup-mode model` | **`03_5mC/<s>.cpg.combined.bw`**, `.bed.gz` |
@@ -36,12 +33,3 @@ Array sizes are taken from `samples.tsv`/`strains.tsv` by `run_all.sh`. Test fir
 - Check `[CHECK]` paths: WT-ancestor assemblies (`strains.tsv`), `MITO_REF`, conda env with pbmm2/pbsv/pb-CpG-tools (`00_config.sh`).
 - IR0126B: step 01 stops if chr22 is still mostly N — put the repaired assembly in place.
 - Copy the folder to `/cluster/scratch/iglavinchesk/PacBio_pipeline_v2`.
-
-## Changes vs `postevol_snakemake`
-- SNPs: GATK Mutect2 calls paired evolved samples (tumor) with their parents (normal), alongside allele-frequency calls for populations; maximum-depth filter (2.5× mean) for read-count calls.
-- Reference: WT-ancestor assembly (was IPO323-18chr-mt / 3D7 / IR0148B / Zt10).
-- GQ/DP genotype filters applied (were only flagged in FORMAT/FT and ignored downstream).
-- Mito: decoy `mt` contig + chimera exclusion (the mito read filter was never active).
-- Novel SVs from joint genotyping (was: no parent SV of the same type within 50 bp).
-- 5mC: `--modsites-mode reference` (was default `denovo`).
-- Dropped: depth/accessory calls, TE classification, recurrent filters, summaries, Snakemake.
