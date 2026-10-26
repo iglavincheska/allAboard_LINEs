@@ -14,7 +14,6 @@ Every sample of a strain (WT ancestor, dim2 parent, 18 °C evolved populations a
 | 03 | `03_align.slurm.sh` | `pbmm2 align --preset HIFI --sort`; read group ID = SM = sample; **mapping QC** (flagstat; `samtools coverage`: depth, breadth, reads on mt decoy) | `02_align/<s>.bam`, `.flagstat.txt`, `.coverage.tsv` |
 | 04 | `04_5mC.slurm.sh` | `aligned_bam_to_cpg_scores --modsites-mode reference --pileup-mode model` | **`03_5mC/<s>.cpg.combined.bw`**, `.bed.gz` |
 | 05 | `05d_mutect2.slurm.sh` | GATK Mutect2 per evolved sample, using the evolved sample as tumor and its parent as normal; `FilterMutectCalls` and PASS SNVs | `04_SNPs/mutect2/` |
-| 06 | `06_joint_snps.slurm.sh` (4 strains) | joint genotyping per strain; SNPs; hard filters QD<2, QUAL<30, FS>60, SOR>3, MQ<40, MQRankSum<−12.5, ReadPosRankSum<−8; genotypes GQ<20, DP<15 or DP > 2.5× the sample's mean depth → missing; exclusion BED; novel SNPs | **`04_SNPs/<strain>.snps.PASS.vcf.gz`**, **`04_SNPs/novel/<strain>/<s>.novel_snps.bed`** |
 | 06b | `06b_snp_af_compare.slurm.sh` (4 strains) | `bcftools mpileup` read counts (MAPQ ≥ 20, BQ ≥ 20, alt reads on both strands) for all samples jointly; new SNPs by allele frequency (populations AF ≥ 0.10, single colonies AF ≥ 0.80; ≥ 4 alt reads, depth 15 – 2.5× mean; parent ≥ 15 reads, 0 alt), by Mutect2 and allele frequency; Mutect2/read-count agreement and false positives of the ancestors vs their own assembly (`scripts/snp_callers.py`) | **`04_SNPs/novel_callers/<strain>/<s>.final.bed`**, `<s>.{AF,mutect2,consensus}.bed`, `caller_comparison.tsv`, **`novel_snp_classes.tsv`** |
 | 07 | `07_pbsv_sample.slurm.sh` | `pbsv discover --hifi`; `pbsv call --hifi -m 50` per sample | `05_SVs/per_sample/<s>.pbsv.vcf.gz` (te_merge_pipeline) |
 | 08 | `08_pbsv_joint.slurm.sh` (4 strains) | joint `pbsv call` per strain; PASS, no BND, ≥ 50 bp, exclusion BED; novel SVs | **`05_SVs/<strain>.joint.pbsv.PASS.vcf.gz`**, **`05_SVs/novel/<strain>/<s>.novel_svs.bed`** |
@@ -26,7 +25,7 @@ SNP — ALT in the sample, parent called REF; SV — ALT in the sample, parent 0
 
 Run: `bash run_all.sh -n` (dry run: shows what would be submitted), then `bash run_all.sh [--max N]`. It is
 resume-safe: per step and sample it skips work whose last output file exists or that is still queued (squeue), submits
-only the rest with dependencies, and reruns the joint steps (06/06b/08) for strains that got new per-sample output.
+only the rest with dependencies, and reruns the per-strain steps (06b/08) for strains that got new per-sample output.
 `--max N` limits each per-sample array to N tasks running at once; `--force` redoes everything not queued.
 Single sample: `run_sample.sh`; joint steps of one strain: `run_joint.sh`.
 Array sizes are taken from `samples.tsv`/`strains.tsv` by `run_all.sh`. Test first with one task (index = 0-based row of samples.tsv; 20 = IR0126B WT ancestor): `sbatch --array=0 01_reference.slurm.sh`, `sbatch --array=0 02_ccs_bam.slurm.sh`, …
