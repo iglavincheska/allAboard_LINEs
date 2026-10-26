@@ -6,7 +6,7 @@
 # After TElocal: PCA, sample distances and replicate correlation -> ${OUT}/qc/sample_qc/
 # (small files only: copy this folder to the Mac, no BAMs needed)
 set -euo pipefail
-source "${SCRIPTS}/00_config.sh"; source "${SCRIPTS}/00_extra.sh"
+source "${SCRIPTS}/00_config.sh"
 module purge 2>/dev/null || true; unset LD_LIBRARY_PATH
 source "${CONDA_SH}"; conda activate "${R_ENV}"
 o=${OUT}/qc/sample_qc; mkdir -p "$o"

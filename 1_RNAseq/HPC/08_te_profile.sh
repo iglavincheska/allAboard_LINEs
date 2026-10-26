@@ -8,7 +8,7 @@
 #   sbatch --array=1-24 --export=ALL,SCRIPTS=$SCRIPTS,FAMILY=ZYMTRI_2023_FAMILY_1058 \
 #          -o $OUT/logs/%x_%A_%a.out $SCRIPTS/08_te_profile.sh
 set -euo pipefail
-source "${SCRIPTS}/00_config.sh"; source "${SCRIPTS}/00_extra.sh"; pick_sample "${SLURM_ARRAY_TASK_ID}"
+source "${SCRIPTS}/00_config.sh"; pick_sample "${SLURM_ARRAY_TASK_ID}"
 FAMILY=${FAMILY:-ZYMTRI_2023_FAMILY_1058}; BIN=${BIN:-25}
 module purge 2>/dev/null || true; unset LD_LIBRARY_PATH
 set +u; source "${CONDA_SH}"; conda activate "${TELOCAL_ENV}"; set -u          # has python + pysam

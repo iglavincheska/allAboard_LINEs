@@ -16,12 +16,12 @@ if (( ! DRY && ! FORCE )) && command -v squeue >/dev/null; then
   if [[ -n "$q" ]]; then echo "Pipeline jobs are still queued/running:"; echo "$q"
     echo "Wait for them (or scancel), then rerun. Use --force to submit anyway."; exit 1; fi
 fi
-source "${SCRIPTS}/00_config.sh"; source "${SCRIPTS}/00_extra.sh"
+source "${SCRIPTS}/00_config.sh"
 for v in MODULES QC_MODULES FC_MODULES; do [[ "${!v}" == EDIT_ME ]] && { echo "Set $v in 00_config.sh"; exit 1; }; done
 N=${#SAMPLES[@]}; echo "$N samples in $(basename "${SAMPLES_TSV}")"
 
 # ---------- 0. TElocal available? (installs into scratch if not) ----------
-if (( DRY )); then echo "(TElocal/TEtranscripts/R checks skipped)"; elif (( QCONLY )); then bash "${SCRIPTS}/00_install_r.sh"; else bash "${SCRIPTS}/00_install_telocal.sh"; bash "${SCRIPTS}/00_install_tetranscripts.sh"; bash "${SCRIPTS}/00_install_r.sh"; fi
+if (( DRY )); then echo "(TElocal/TEtranscripts/R checks skipped)"; elif (( QCONLY )); then bash "${SCRIPTS}/00_install.sh" --r-only; else bash "${SCRIPTS}/00_install.sh"; fi
 
 # ---------- 0b. pickled TElocal TE index (.locInd) per reference, built with the TElocal env ----------
 build_locind() {

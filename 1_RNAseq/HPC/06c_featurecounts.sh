@@ -12,7 +12,7 @@
 # Both strand-aware (-s 2, dUTP), on the stranded copy-level TE annotation used by TElocal.
 # Gene exons are not used here (no gene priority), so the maximum also includes TE copies inside exons.
 set -euo pipefail
-source "${SCRIPTS}/00_config.sh"; source "${SCRIPTS}/00_extra.sh"; pick_sample "${SLURM_ARRAY_TASK_ID}"
+source "${SCRIPTS}/00_config.sh"; pick_sample "${SLURM_ARRAY_TASK_ID}"
 done_fc "$SAMPLE" && { echo "skip $SAMPLE (featureCounts done)"; exit 0; }
 module load stack; source "${GDC_STACK}"; module load ${FC_MODULES}
 featureCounts -v 2>&1 | head -2

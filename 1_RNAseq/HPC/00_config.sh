@@ -59,6 +59,28 @@ pick_sample(){ local i=$(( $1 - 1 )); (( i>=0 && i<${#SAMPLES[@]} )) || { echo "
 need() { for f in "$@"; do [[ -s "$f" ]] || { echo "ERROR: missing $f" >&2; exit 1; }; done; }
 mkdir -p "${LOG_DIR}"
 
+# --- TEcount and sample-QC helpers --------------------------------------------
+TETRANSCRIPTS_ENV=/cluster/scratch/iglavinchesk/conda_envs/tetranscripts
+R_ENV=/cluster/scratch/iglavinchesk/conda_envs/r_deseq2
+# Family-level TE GTF for TEtranscripts/TEcount, made from the same stranded
+# copy set as the TElocal index.
+te_family_gtf() { echo "$(ref_dir "$1")/$1.TE.stranded.family.gtf"; }
+make_family_gtf() {
+  local g x; g=$(ref_dir "$1")/$1.TE.stranded.locInd.gtf; x=$(te_family_gtf "$1")
+  [[ -s "$g" ]] || return 0
+  [[ -s "$x" && "$x" -nt "$g" ]] && return 0
+  awk -F'\t' 'BEGIN{OFS="\t"} {match($9,/family_id "[^"]+"/); fam=substr($9,RSTART+11,RLENGTH-12)
+       match($9,/gene_id "[^"]+"/); cp=substr($9,RSTART+9,RLENGTH-10)
+       match($9,/class_id "[^"]+"/); cl=substr($9,RSTART+10,RLENGTH-11)
+       $9="gene_id \"" fam "\"; transcript_id \"" cp "\"; family_id \"" fam "\"; class_id \"" cl "\";"; print}' "$g" > "$x.tmp" && mv "$x.tmp" "$x"
+  echo "$x: $(cut -f9 "$x" | grep -o 'gene_id "[^"]*"' | sort -u | wc -l) families, $(wc -l < "$x") copies"
+}
+
+FC_MODULES="subread/2.0.8"
+done_tet() { local o=${OUT}/4_TEcount/$(sample_ref "$1"); [[ -e "$o/$1.done" && -s "$o/$1.cntTable" ]]; }
+done_fc() { local o=${OUT}/5_featureCounts/$(sample_ref "$1"); [[ -e "$o/$1.done" && -s "$o/$1.unique.txt" && -s "$o/$1.all.txt" ]]; }
+done_sqc() { local o=${OUT}/qc/sample_qc; [[ -e "$o/.done" && -s "$o/pca_coordinates.tsv" ]]; }
+
 # --- completion checks (used by run_all.sh to skip finished work and by each step to skip itself) ---
 # a step counts as done only if its .done marker (written as the LAST command of the step) AND its
 # key outputs exist - a half-written file from a killed job never counts as done

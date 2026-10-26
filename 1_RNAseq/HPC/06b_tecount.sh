@@ -7,7 +7,7 @@
 # same TE copies as TElocal, but multimappers are resolved per FAMILY (TE ids = family:family:class).
 # Per-sample counting; the comparisons (DESeq2) are done downstream on the Mac.
 set -euo pipefail
-source "${SCRIPTS}/00_config.sh"; source "${SCRIPTS}/00_extra.sh"; pick_sample "${SLURM_ARRAY_TASK_ID}"
+source "${SCRIPTS}/00_config.sh"; pick_sample "${SLURM_ARRAY_TASK_ID}"
 done_tet "$SAMPLE" && { echo "skip $SAMPLE (TEcount done)"; exit 0; }
 module purge 2>/dev/null || true; unset LD_LIBRARY_PATH
 set +u; source "${CONDA_SH}"; conda activate "${TETRANSCRIPTS_ENV}"; set -u
