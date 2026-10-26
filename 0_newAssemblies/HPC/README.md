@@ -18,7 +18,7 @@ dry-run one sample first (`sbatch --array=0 …`).
 | 04 | `04_ragtag.slurm.sh` | `ragtag.py scaffold <strain reference> <p_ctg.mitoflagged.fa> -u` (default parameters; unplaced contigs kept) | RagTag 2.1.0 |
 | 05 | `05_keep_placed.sh` | keep chromosomes placed on reference chromosomes (+ `extra_chromosomes.tsv`: IR0126B chr 22); list removed contigs as mitochondrial (`mito_flagged_*`) or unplaced | seqkit, samtools |
 | 06 | `06_compare_to_used.sh` | per-chromosome MD5 of rebuilt vs used assembly | python3 |
-| stats | `FINAL/PART1/FINAL/00.assembly_stats.py` (Mac) | Supplementary table from the final assemblies + RagTag AGPs | python3 |
+| stats | `FINAL/PART1/FINAL/07.assembly_stats.py` (Mac) | Supplementary table from the final assemblies + RagTag AGPs | python3 |
 
 Inputs to fill in: `sample_archives.tsv` (sample → tar archive(s); the BMK `sampleName_clientId` tables give the
 client IDs of the `*_clean.tar` files). Run: `bash run_all.sh` (01 + 02→03→04→05/06 with dependencies).
