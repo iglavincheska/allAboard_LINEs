@@ -21,7 +21,7 @@ dry-run one sample first (`sbatch --array=0 …`).
 | stats | `FINAL/PART1/FINAL/00.assembly_stats.py` (Mac) | Supplementary table from the final assemblies + RagTag AGPs | python3 |
 
 Inputs to fill in: `sample_archives.tsv` (sample → tar archive(s); the BMK `sampleName_clientId` tables give the
-client IDs of the `*_clean.tar` files). Run: `bash run_all.sh` (01 + 02→03→04→05/06 with dependencies; 07 independent).
+client IDs of the `*_clean.tar` files). Run: `bash run_all.sh` (01 + 02→03→04→05/06 with dependencies).
 
 ## NOTES
 - IR0126B chr 22 was blasted to Zt10 assembly, and matches scaffold 15, and added to this assembly as chr 22 from `extra_chromosomes.tsv` (contig `ptg000017l`).
