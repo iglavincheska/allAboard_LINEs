@@ -1,0 +1,4 @@
+# sample	hifiasm contig	name in the final assembly	reason
+# IR0126B: 634-kb contig with telomeres at both ends, no match to any IR01_26b chromosome (reference lacks chr 22);
+# corresponds to chromosome 22 of the Zt10 assembly of IR0126B
+IR0126B_WT_parent	ptg000017l	IR01_26b.chr_22_RagTag	chr 22 absent from the IR01_26b reference

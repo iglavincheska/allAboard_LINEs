@@ -1,0 +1,5 @@
+#strain	wt_ancestor_assembly (final .clean file; copied to $WORK/refs; chromosome names must match the TE annotation)
+3D7	/cluster/work/gdc/shared/p958/10_post_evol_assemblies/00_new_parent_assemblies/fast_access/3D7_WT_parent.clean.fasta
+IPO323	/cluster/work/gdc/shared/p958/10_post_evol_assemblies/00_new_parent_assemblies/fast_access/IPO323_WT_parent.clean.fasta
+IR0126B	/cluster/work/gdc/shared/p958/10_post_evol_assemblies/00_new_parent_assemblies/fast_access/IR0126B_WT_parent.clean.fasta
+IR0148B	/cluster/work/gdc/shared/p958/10_post_evol_assemblies/00_new_parent_assemblies/fast_access/IR0148B_WT_parent.clean.fasta

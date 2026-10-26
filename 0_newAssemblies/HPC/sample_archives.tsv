@@ -1,0 +1,4 @@
+# sample	tar archive (absolute path under RAW_ROOT). One line per archive (SMRT cell); fill in before step 02.
+# Example: IPO323_WT_parent	/cluster/work/gdc/shared/p958/0_raw_data/4_PacBio/1_parental_strains/<...>_clean.tar
+# Helper to list candidate archives:  find /cluster/work/gdc/shared/p958/0_raw_data/4_PacBio -name "*_clean.tar*"
+# and the BMK tables mapping sampleName -> clientId:  find ... -name "sampleName_clientId*"

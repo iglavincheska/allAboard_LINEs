@@ -1,0 +1,12 @@
+# 2026-10-22  variant_pipeline/FINAL
+samtools  samtools 1.22.1
+bcftools  bcftools 1.22
+gatk      The Genome Analysis Toolkit (GATK) v4.6.1.0
+pbmm2     pbmm2 26.2.99
+pbsv      pbsv 2.11.0 (commit v2.11.0)
+pb-CpG-tools aligned_bam_to_cpg_scores 3.0.0
+python3   Python 3.11.6
+clair3    Clair3 v2.0.3  (model hifi)  clair3                    2.0.3           py311hbc58adc_0    bioconda
+pb-cpg-tools              3.0.0                h9ee0642_0    bioconda
+pbmm2                     26.2.99              h9ee0642_0    bioconda
+pbsv                      2.11.0               h9ee0642_0    bioconda

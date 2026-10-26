@@ -1,0 +1,7 @@
+# sample	strain	reference (in REF_DIR)	assembly used downstream (in USED_DIR; for the 07 comparison)
+3D7_WT_parent	3D7	ST99CH_3D7.fa	3D7_WT_parent.clean.fasta
+IPO323_WT_parent	IPO323	IPO323_nomt_no18.fa	IPO323_WT_parent.clean.fasta
+IR0126B_WT_parent	IR0126B	IR01_26b.fa	IR0126B_WT_parent.clean.fasta
+IR0148B_WT_parent	IR0148B	IR01_48b.fa	IR0148B_WT_parent.clean.fasta
+IPO323_WT_18C_R3_sc	IPO323	IPO323_nomt_no18.fa	IPO323_WT_18C_R3_sc.renamed.clean.fa
+IPO323_dim2_18C_R2_sc	IPO323	IPO323_nomt_no18.fa	IPO323_dim2_18C_R2_sc.renamed.clean.fa

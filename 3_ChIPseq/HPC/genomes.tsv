@@ -1,0 +1,5 @@
+line	fasta
+IPO323_WT_parent	${REF_IN}/IPO323_WT_parent.clean.fasta
+IPO323_WT_18C_R3_SC2	${REF_IN}/IPO323_WT_18C_R3_sc.renamed.clean.fa
+IPO323_dim2_parent	${REF_IN}/IPO323_dim2_parent.clean.fasta
+IPO323_dim2_18C_R2_SC1	${REF_IN}/IPO323_dim2_18C_R2_sc.renamed.clean.fa
