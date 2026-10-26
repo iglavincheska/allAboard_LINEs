@@ -8,7 +8,7 @@
 RAW_ROOT="/cluster/work/gdc/shared/p958/0_raw_data/4_PacBio"                   # BMK deliveries (tar archives)
 REF_DIR="/cluster/work/gdc/shared/p958/0_raw_data/2_RNAseq/2_reference_genomes/assemblies"
 MITO_REF="/cluster/scratch/iglavinchesk/2_RNAseq/2_reference_genomes/mito/IPO323_mito.fa"
-USED_DIR="/cluster/work/gdc/shared/p958/10_post_evol_assemblies"               # assemblies used downstream (for 07)
+USED_DIR="/cluster/work/gdc/shared/p958/10_post_evol_assemblies"               # assemblies used downstream
 PIPE_DIR="/cluster/scratch/iglavinchesk/3_PacBio/1_scripts/assembly_pipeline/FINAL"
 WORK="/cluster/scratch/iglavinchesk/3_PacBio/assembly_FINAL"
 SAMPLES_TSV="${PIPE_DIR}/samples.tsv"            # sample  strain  reference  used_assembly
@@ -17,11 +17,8 @@ EXTRA_TSV="${PIPE_DIR}/extra_chromosomes.tsv"    # sample  contig  new_name  (co
 
 HIFIASM_MODULE="hifiasm/0.25.0"
 RAGTAG_MODULE="ragtag/2.1.0"
-COMPLEASM_MODULE="compleasm/0.2.7"
-COMPLEASM_LINEAGE="pezizomycotina_odb10"
-export COMPLEASM_DB="/cluster/scratch/iglavinchesk/3_PacBio/compleasm_db"
 
-mkdir -p "$WORK"/{logs,00_reads,01_hifiasm,02_ragtag,03_final,04_compare,05_compleasm,refs}
+mkdir -p "$WORK"/{logs,00_reads,01_hifiasm,02_ragtag,03_final,04_compare,refs}
 
 gdc_modules() {                      # GDC software stack; avoid personal library leakage
     module purge 2>/dev/null || true
