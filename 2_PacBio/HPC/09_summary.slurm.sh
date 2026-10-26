@@ -1,5 +1,5 @@
 #!/bin/bash
-# Step 09 - Supplementary tables for the Methods (per sample: sequencing and read QC, decontamination, mapping, SNP-calling
+# Step 09 - Supplementary tables for the Methods (per sample: sequencing and read QC, mapping, SNP-calling
 # alignments, 5mC, final SNPs, SVs; per strain: reference, final SNP sites, PASS SVs) + median (range) for the text.
 # Can be rerun at any time (missing -> NA). Computes samtools coverage of the SNP-calling BAMs first if missing.
 # Output: $WORK/summary/pacbio_samples.tsv, pacbio_strains.tsv, methods_numbers.txt

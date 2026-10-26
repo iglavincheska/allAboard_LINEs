@@ -5,7 +5,6 @@ Supplementary tables for the Methods, from the pipeline outputs (missing files -
   <WORK>/summary/pacbio_samples.tsv   one row per sample:
       sequencing     SMRT cells, HiFi reads, yield, mean read length, read N50, median read QV, % reads >= Q20,
                      % reads with 5mC (MM/ML) tags
-      decontam.      % reads removed, % assigned to the contaminant (IR0126B dim2 populations only)
       mapping        reads mapped / reads input (pbmm2 writes only mapped reads, so flagstat alone gives 100 %),
                      mean nuclear depth, % of the nuclear genome covered, % reads on the mt decoy
       SNP alignments reads removed by each filter (MAPQ, split, clipped, diverged), % kept, mean nuclear depth
@@ -126,12 +125,9 @@ for sid, strain, gt, par, *_ in samples:
               "yield_Gb": round(int(y) / 1e9, 2) if y else None, "mean_read_length": rq.get("mean_read_length"),
               "read_N50": rq.get("read_N50"), "median_read_QV": rq.get("median_read_QV"),
               "pct_reads_QV20": rq.get("pct_reads_QV20"), "pct_reads_5mC_tags": rq.get("pct_reads_5mC_tags")})
-    # decontamination
-    dc = tsv_row(f"{W}/01_ccs/{sid}.decontam.tsv"); hifi = int(rq["hifi_reads"]) if rq.get("hifi_reads") else None
-    R["pct_reads_removed_decontam"] = round(100 - pct(int(dc["reads_kept"]), hifi), 2) if dc and hifi else "not cleaned"
-    R["pct_contaminant_reads"] = dc.get("pct_contaminant", "not cleaned") if dc else "not cleaned"
-    # mapping (input = decontaminated reads where cleaned)
-    n_in = int(dc["reads_kept"]) if dc else hifi
+    # mapping
+    hifi = int(rq["hifi_reads"]) if rq.get("hifi_reads") else None
+    n_in = hifi
     pm = primary_mapped(f"{W}/02_align/{sid}.flagstat.txt")
     dep, br, mt = coverage(f"{W}/02_align/{sid}.coverage.tsv")
     R.update({"reads_input_mapping": n_in, "reads_mapped": pm, "pct_mapped": pct(pm, n_in), "mean_depth_nuclear": dep,

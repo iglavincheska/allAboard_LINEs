@@ -1,5 +1,5 @@
 #!/bin/bash
-# Step 03 - pbmm2 (HiFi preset, sorted) of the merged CCS BAM (<sample>.final.bam = decontaminated, step 02b, for DECONTAM_GROUPS) to the WT-ancestor reference of the strain; one read group per
+# Step 03 - pbmm2 (HiFi preset, sorted) of the merged CCS BAM to the WT-ancestor reference of the strain; one read group per
 # sample (ID = SM = sample) for GATK; MM/ML tags kept for 5mC. Mapping QC: flagstat, samtools coverage per
 # sequence (depth, breadth; reads on the mt decoy).   Output: $WORK/02_align/<sample>.bam(.bai), .flagstat.txt, .coverage.tsv
 #SBATCH --job-name=vp03_align

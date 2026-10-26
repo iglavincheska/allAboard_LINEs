@@ -63,11 +63,6 @@ SNPBAM_MAX_DIV=0.01
 snp_bam_of() { echo "$WORK/02_align/$1.snp.bam"; }
 mpileup_of() { echo "$WORK/04_SNPs/af/$1.snpbam.mpileup.vcf.gz"; }   # read counts on the SNP-calling BAMs (step 06b)
 SV_MIN_SIZE=50; SV_PARENT_MIN_DP=5
-# decontamination (step 02b; stringent competitive mapping, see scripts/decontam_assign.py)
-DECONTAM_GROUPS="IR0126B:dim2"   # strain:genotype groups that are cleaned (IR0126B -dim2 parent + T27 populations)
-DECONTAM_SKIP="_SC"              # ... except samples whose id contains this (single colonies); all others skip 02b
-DECONTAM_CONTAM="IPO323"         # contaminant = WT-ancestor reference of this strain (built in step 01)
-DECONTAM_MIN_MAPQ=20; DECONTAM_MARGIN=10   # keep only if IPO323 penalty - own penalty >= 10
 CPG_MODSITES="reference"    # 'reference': CpGs of the reference only (same sites in all lines); tool default 'denovo'
 
 mkdir -p "$WORK"/{logs,refs,01_ccs,02_align,03_5mC,04_SNPs/gvcf,04_SNPs/clair3,04_SNPs/gvcf_p10,04_SNPs/mutect2,04_SNPs/compare,04_SNPs/read_check,04_SNPs/af,05_SVs/svsig,05_SVs/per_sample}
@@ -90,13 +85,7 @@ sample_field() { awk -F'\t' -v i="$1" -v c="$2" '!/^#/ && NF {n++; if (n == i + 
 strain_field() { awk -F'\t' -v i="$1" -v c="$2" '!/^#/ && NF {n++; if (n == i + 1) print $c}' "$STRAINS_TSV"; }
 strain_samples() { rows "$SAMPLES_TSV" | awk -F'\t' -v s="$1" '$2 == s {print $1}'; }
 ref_of() { echo "$WORK/refs/$1.WT_ancestor.mt.fa"; }        # WT ancestor + decoy mt
-is_decontam() { [[ " $DECONTAM_GROUPS " == *" $1:$2 "* && "$3" != *"$DECONTAM_SKIP"* ]]; }   # is_decontam <strain> <genotype> <sample>
-decontam_indices() { rows "$SAMPLES_TSV" | awk -F'\t' -v g=" $DECONTAM_GROUPS " -v x="$DECONTAM_SKIP" \
-    'index(g, " " $2 ":" $3 " ") && !index($1, x) {printf "%s%d", (n++ ? "," : ""), NR-1}'; }
-ccs_for() {                                                     # input BAM of step 03: decontaminated or merged CCS
-    if is_decontam "$(sample_field "$1" 2)" "$(sample_field "$1" 3)" "$(sample_field "$1" 1)"; then echo "$WORK/01_ccs/$(sample_field "$1" 1).final.bam"
-    else echo "$WORK/01_ccs/$(sample_field "$1" 1).ccs.bam"; fi
-}
+ccs_for() { echo "$WORK/01_ccs/$(sample_field "$1" 1).ccs.bam"; }
 excl_of() { echo "$WORK/refs/$1.exclude.bed"; }              # mt + mito chimeras
 n_samples() { rows "$SAMPLES_TSV" | wc -l; }
 n_strains() { rows "$STRAINS_TSV" | wc -l; }

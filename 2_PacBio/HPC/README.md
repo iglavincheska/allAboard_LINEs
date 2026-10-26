@@ -11,7 +11,6 @@ Every sample of a strain (WT ancestor, dim2 parent, 18 °C evolved populations a
 | 00 | `00_make_archive_table.sh` (login node) | draft `sample_archives.tsv`: all `*_clean.tar` under RAW_ROOT; `<sample>_clean.tar` assigned automatically, the rest listed in `sample_archives.unmatched.txt` for manual assignment (BMK sampleName_clientId tables) | `sample_archives.tsv` |
 | 01 | `01_reference.slurm.sh` (array: 4 strains) | copy WT-ancestor assembly; stop if a chromosome is > 50 % N; append IPO323 mt as decoy `mt`; faidx, GATK dict, pbmm2 index; exclusion BED = `mt` + `exclude_regions/<strain>.bed` | `refs/` |
 | 02 | `02_ccs_bam.slurm.sh` (40 samples) | for every archive of the sample (`sample_archives.tsv`): copy to scratch, md5 check against `data_md5.renamed.txt`, extract `*.ccs.bam`, delete the copy; concatenate all SMRT cells; read-count and MM-tag checks; **read QC** (`scripts/read_qc.py`: reads, yield, mean/N50 length, read QV from `rq`, % ≥ Q20/Q30, % reads with 5mC tags) | `01_ccs/<s>.ccs.bam`, `.ccs.stats.tsv`, `.read_qc.tsv` |
-| 02b | `02b_decontam.slurm.sh` | **IR0126B −dim2 parent + T27 populations only** (not single colonies; `DECONTAM_GROUPS`, `DECONTAM_SKIP`; not submitted for other samples): stringent competitive mapping against own WT ancestor vs IPO323 WT ancestor (`scripts/decontam_assign.py`): penalty = NM + clipped bases; keep only reads with target MAPQ ≥ 20 and IPO323 penalty ≥ 10 higher (or no contaminant hit); contaminant, ambiguous, low-MAPQ, unaligned reads removed; CCS BAM subset by name (5mC tags kept) | `01_ccs/<s>.final.bam`, `.decontam.tsv`, `.decontam_hist.tsv` (check: bimodal, trough around the margin), `.decontam_reads.tsv.gz` |
 | 03 | `03_align.slurm.sh` | `pbmm2 align --preset HIFI --sort`; read group ID = SM = sample; **mapping QC** (flagstat; `samtools coverage`: depth, breadth, reads on mt decoy) | `02_align/<s>.bam`, `.flagstat.txt`, `.coverage.tsv` |
 | 04 | `04_5mC.slurm.sh` | `aligned_bam_to_cpg_scores --modsites-mode reference --pileup-mode model` | **`03_5mC/<s>.cpg.combined.bw`**, `.bed.gz` |
 | 05 | `05_haplotypecaller.slurm.sh` | HaplotypeCaller, gVCF, ploidy 1 | `04_SNPs/gvcf/` |
@@ -42,9 +41,6 @@ Array sizes are taken from `samples.tsv`/`strains.tsv` by `run_all.sh`. Test fir
 
 ## Changes vs `postevol_snakemake`
 - SNPs: second caller (Clair3, haploid) and allele-frequency calls for populations (ploidy-1 GATK only sees majority alleles); maximum-depth filter (2.5× mean) for all callers.
-- IR0126B decontamination (was a separate script, `remove_crossconta_26B.sh` v4, on FASTQ): now in the pipeline, on the CCS
-  BAM (keeps 5mC tags), stringent: own WT ancestor as target (not IR01_26b), IPO323 WT ancestor as contaminant (not MG2),
-  clipped bases penalised, margin 10 (v4: 0), ambiguous reads removed. IR0126B −dim2 parent and T27 populations only (not single colonies, not WT).
 - Reference: WT-ancestor assembly (was IPO323-18chr-mt / 3D7 / IR0148B / Zt10).
 - GQ/DP genotype filters applied (were only flagged in FORMAT/FT and ignored downstream).
 - Mito: decoy `mt` contig + chimera exclusion (the mito read filter was never active).
