@@ -1,0 +1,5 @@
+assemblies: hifiasm/0.25.0 | ragtag/2.1.0 | GDC: seqkit minimap2 samtools
+RNA-seq: stack/2024-06  gcc/12.2.0 samtools/1.17 star/2.7.10b | stack trimmomatic/0.39 | fastqc/0.12.1    multiqc/1 | subread/2.0.8
+PacBio: samtools/1.22.1 | bcftools/1.22 | gatk/4.6.1.0
+ChIP-seq: stack/2024-06 gcc/12.2.0 samtools bowtie2/2.5.1-u2j3omo | stack/2024-06 gcc/12.2.0 trimmomatic/0.39 | stack/2024-06 gcc/12.2.0 samtools picard/2.26.2
+conda: vp_pacbio vp_clair3 (PacBio, /cluster/home/iglavinchesk/miniconda/bin/activate) | /cluster/scratch/iglavinchesk/conda_envs/telocal /cluster/scratch/iglavinchesk/conda_envs/tetranscripts /cluster/scratch/iglavinchesk/conda_envs/r_deseq2 (RNA-seq) | /cluster/scratch/iglavinchesk/conda_envs/chip_tools /cluster/scratch/iglavinchesk/conda_envs/diffbind (ChIP-seq)
