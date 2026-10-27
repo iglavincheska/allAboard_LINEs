@@ -41,7 +41,7 @@ for ti in $(seq 0 $(( $(n_strains) - 1 ))); do
     T=$(todo "$D/mutect2/{s}.PASS.snvs.vcf.gz.tbi" "${EVO[@]}"); [[ -n "$J3b" ]] && T=$ALLE
     if [[ -n "$T" ]]; then J5d=$(sub --array="$T$MAXP" $(dep "$J3b") "$P/05d_mutect2.slurm.sh"); echo "  05d Mutect2      [$T]: $J5d"; else echo "  05d Mutect2: done"; fi
     CC="$D/novel_callers/$ST/caller_comparison.tsv"; MP="$(mpileup_of "$ST").tbi"
-    if [[ -n "$J3b" || ! -s "$MP" || ! "$CC" -nt "$MP" ]]; then
+    if [[ -n "$J3b" || ! -s "$MP" || ! -s "$CC" || "$CC" -ot "$MP" ]]; then
         J6b=$(sub --array="$ti" $(dep "$J3b") "$P/06b_snp_af_compare.slurm.sh"); echo "  06b read counts: $J6b"; else echo "  06b read counts: done"; fi
     if [[ -n "$J6b$J6g$J5d" || ! -s "$D/compare/$ST/method_comparison.tsv" ]]; then
         J6h=$(sub --array="$ti" $(dep "$J6b" "$J6g" "$J5d") "$P/06h_snp_compare.slurm.sh"); echo "  06h compare: $J6h"; else echo "  06h compare: done"; fi

@@ -49,10 +49,11 @@ Everything else: /cluster/scratch/iglavinchesk/10_postEvol_RNAseq  (scripts, ref
 - `sbatch --array=1-N ... 08_te_profile.sh` — run the optional TE-family coverage profile separately.
 
 ## Save the results before scratch is purged (Mac terminal)
-    S=iglavinchesk@euler.ethz.ch:/cluster/scratch/iglavinchesk/10_postEvol_RNAseq/pipeline_v2
-    D=/Users/iglavinchesk/WP2/data/05_RNAseq/04_TElocal_v2
+    # or simply: bash /Users/iglavinchesk/WP2/FINAL/fetch_pacbio_rna_v2.sh rna
+    S=iglavinchesk@euler.ethz.ch:/cluster/scratch/iglavinchesk/06_RNAseq/pipeline_v2
+    D=/Users/iglavinchesk/WP2/data/05_RNAseq/FINAL
     mkdir -p $D
-    rsync -av $S/3_TElocal $S/strand_check.tsv $S/0_raw/copy_md5_check.tsv $D/
+    rsync -av $S/3_TElocal $S/4_TEcount $S/5_featureCounts $S/6_profiles $S/qc $S/strand_check.tsv $S/0_raw/copy_md5_check.tsv $S/*version*.txt $D/
     rsync -av --include='*/' --include='*Log.final.out' --include='*ReadsPerGene.out.tab' --include='*flagstat.txt' --exclude='*' $S/2_STAR $D/
     rsync -av --include='*.log' --exclude='*.fq.gz' $S/1_trimmomatic $D/
     rsync -av $S/0_ref $D/ --exclude='STAR'     # stranded TE index + exon GTF actually used

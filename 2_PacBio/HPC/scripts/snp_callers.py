@@ -140,7 +140,7 @@ def parent_absent(p, key):
     if key not in counts:
         return None                     # not testable
     r, al, _, _ = counts[key][p]
-    return depth_ok(p, r, al) and al <= a.parent_max_alt
+    return depth_ok(p, r, al) and (a.parent_max_alt < 0 or al <= a.parent_max_alt)   # < 0: no limit
 
 
 # ---- AF calls ------------------------------------------------------------------------------------------------
