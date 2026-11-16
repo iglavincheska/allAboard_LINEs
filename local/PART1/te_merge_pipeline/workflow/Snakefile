@@ -1,0 +1,164 @@
+"""
+TE merge pipeline: TE-annotated pbsv SVs + TrEMOLO TE insertions, merged per sample.
+
+Per sample (evolved and parents), config/samples.tsv:
+  1  extract_vcf_candidates  pbsv per-sample VCF -> PASS INS/DEL/DUP of min_sv_len..max_sv_len bp as FASTA
+                             (INS: inserted sequence, DEL: deleted reference sequence, DUP: duplicated
+                             reference segment from the strain's WT-parent assembly)
+  2  align_te_library        minimap2 -x asm20 against the TE library
+     paf_to_bed              TE = best alignment with >= min_pident % identity over >= min_qcov % of the SV
+                             sequence -> vcf_te.bed
+  3  map_tremolo_families    TrEMOLO TE_INFOS.bed: pseudo TE IDs -> family names -> tremolo_te.bed
+  4  merge_vcf_tremolo       evolved samples: pbsv and TrEMOLO calls within merge_window bp ->
+                             merged_te.both.tsv / merged_te.vcf_only.tsv / merged_te.tremolo_only.tsv
+Parents are run through steps 1-3 only; their vcf_te.bed / tremolo_te.bed are used downstream as the parent
+filter.
+
+Per strain, joint pbsv call (config joint_vcfs):
+  5  extract_joint_candidates / align_joint / joint_paf_to_bed
+                             steps 1-2 on the joint multi-sample VCF (sites only, no VAF) ->
+                             joint/<strain>/joint_te.bed: TE annotation of every joint PASS INS/DEL/DUP site.
+                             Used downstream for novel SVs without a matching record in the sample's own VCF.
+
+This pipeline only annotates. Novelty (parent), support and frequency filters are all applied downstream, in
+FINAL/local/TE_00_inputs.py.
+
+Run:
+  snakemake -s workflow/Snakefile --configfile config/config.yaml -n      # dry run
+  snakemake -s workflow/Snakefile --configfile config/config.yaml -j 4
+"""
+import csv
+from pathlib import Path
+
+configfile: "config/config.yaml"
+
+SAMPLE_SHEET = config["sample_sheet"]
+OUTDIR = config["outdir"]
+TELIB = config["te_library"]
+REFERENCES = config["references"]          # strain -> WT-parent assembly the pbsv VCFs were called against
+SV_TYPES = config["sv_types"]
+MIN_SV_LEN, MAX_SV_LEN = config["min_sv_len"], config["max_sv_len"]
+MIN_PIDENT, MIN_QCOV = config["min_pident"], config["min_qcov"]
+MERGE_WINDOW = config["merge_window"]
+JOINT_VCFS = config["joint_vcfs"]          # strain -> joint pbsv VCF (PacBio pipeline v2, step 08)
+SCRIPTS = Path(workflow.basedir).parent / "scripts"
+
+SAMPLES = {}
+with open(SAMPLE_SHEET) as fh:
+    for row in csv.DictReader(fh, delimiter="\t"):
+        SAMPLES[row["sample"]] = row
+EVOLVED = [s for s, r in SAMPLES.items() if r["role"] == "evolved"]
+PARENTS = [s for s, r in SAMPLES.items() if r["role"] == "parent"]
+
+
+rule all:
+    input:
+        [f"{OUTDIR}/{s}/merged_te.{k}.tsv" for s in EVOLVED for k in ("both", "vcf_only", "tremolo_only")]
+        + [f"{OUTDIR}/{s}/{f}" for s in PARENTS for f in ("vcf_te.bed", "tremolo_te.bed")]
+        + [f"{OUTDIR}/joint/{st}/joint_te.bed" for st in JOINT_VCFS]
+
+
+rule extract_vcf_candidates:
+    input:
+        vcf=lambda wc: SAMPLES[wc.sample]["vcf"],
+        ref=lambda wc: REFERENCES[SAMPLES[wc.sample]["strain"]]
+    output:
+        fasta=f"{OUTDIR}/{{sample}}/te_candidates.fasta",
+        tsv=f"{OUTDIR}/{{sample}}/te_candidates.tsv"
+    shell:
+        """
+        python3 {SCRIPTS}/01_extract_vcf_te_candidates.py \
+            --vcf {input.vcf} --ref {input.ref} --sample {wildcards.sample} \
+            --min-len {MIN_SV_LEN} --max-len {MAX_SV_LEN} --svtypes {SV_TYPES} \
+            --out-fasta {output.fasta} --out-tsv {output.tsv}
+        """
+
+
+rule align_te_library:
+    input:
+        fasta=rules.extract_vcf_candidates.output.fasta
+    output:
+        paf=f"{OUTDIR}/{{sample}}/te_candidates.paf"
+    threads: 2
+    shell:
+        "minimap2 -x asm20 --secondary=no -N 5 -c -t {threads} {TELIB} {input.fasta} > {output.paf}"
+
+
+rule paf_to_bed:
+    input:
+        paf=rules.align_te_library.output.paf
+    output:
+        bed=f"{OUTDIR}/{{sample}}/vcf_te.bed"
+    shell:
+        """
+        python3 {SCRIPTS}/02_paf_to_bed.py \
+            --paf {input.paf} --min-pident {MIN_PIDENT} --min-qcov {MIN_QCOV} --out-bed {output.bed}
+        """
+
+
+rule map_tremolo_families:
+    input:
+        te_infos=lambda wc: f"{SAMPLES[wc.sample]['tremolo_dir']}/TE_INFOS.bed",
+        header_db=lambda wc: f"{SAMPLES[wc.sample]['tremolo_dir']}/LIST_HEADER_DB_TE.csv"
+    output:
+        bed=f"{OUTDIR}/{{sample}}/tremolo_te.bed"
+    shell:
+        """
+        python3 {SCRIPTS}/03_map_tremolo_families.py \
+            --te-infos {input.te_infos} --header-db {input.header_db} \
+            --sample {wildcards.sample} --out-bed {output.bed}
+        """
+
+
+rule merge_vcf_tremolo:
+    input:
+        vcf_bed=rules.paf_to_bed.output.bed,
+        trem_bed=rules.map_tremolo_families.output.bed
+    output:
+        both=f"{OUTDIR}/{{sample}}/merged_te.both.tsv",
+        vcf_only=f"{OUTDIR}/{{sample}}/merged_te.vcf_only.tsv",
+        trem_only=f"{OUTDIR}/{{sample}}/merged_te.tremolo_only.tsv"
+    params:
+        prefix=f"{OUTDIR}/{{sample}}/merged_te"
+    shell:
+        "python3 {SCRIPTS}/04_merge_vcf_tremolo.py {input.vcf_bed} {input.trem_bed} {MERGE_WINDOW} {params.prefix}"
+
+
+# ---- 5: joint pbsv call, per strain (same steps 1-2, sites only) ----
+
+rule extract_joint_candidates:
+    input:
+        vcf=lambda wc: JOINT_VCFS[wc.strain],
+        ref=lambda wc: REFERENCES[wc.strain]
+    output:
+        fasta=f"{OUTDIR}/joint/{{strain}}/te_candidates.fasta",
+        tsv=f"{OUTDIR}/joint/{{strain}}/te_candidates.tsv"
+    shell:
+        """
+        python3 {SCRIPTS}/01_extract_vcf_te_candidates.py \
+            --vcf {input.vcf} --ref {input.ref} --sample {wildcards.strain}_joint --sites-only \
+            --min-len {MIN_SV_LEN} --max-len {MAX_SV_LEN} --svtypes {SV_TYPES} \
+            --out-fasta {output.fasta} --out-tsv {output.tsv}
+        """
+
+
+rule align_joint:
+    input:
+        fasta=rules.extract_joint_candidates.output.fasta
+    output:
+        paf=f"{OUTDIR}/joint/{{strain}}/te_candidates.paf"
+    threads: 2
+    shell:
+        "minimap2 -x asm20 --secondary=no -N 5 -c -t {threads} {TELIB} {input.fasta} > {output.paf}"
+
+
+rule joint_paf_to_bed:
+    input:
+        paf=rules.align_joint.output.paf
+    output:
+        bed=f"{OUTDIR}/joint/{{strain}}/joint_te.bed"
+    shell:
+        """
+        python3 {SCRIPTS}/02_paf_to_bed.py \
+            --paf {input.paf} --min-pident {MIN_PIDENT} --min-qcov {MIN_QCOV} --out-bed {output.bed}
+        """

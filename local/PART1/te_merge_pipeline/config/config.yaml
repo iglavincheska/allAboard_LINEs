@@ -1,0 +1,25 @@
+# TE merge pipeline (FINAL/local/te_merge_pipeline). Paths are the Mac paths used for the paper.
+sample_sheet: "config/samples.tsv"      # sample, strain, genotype, replicate, sample_type, role, vcf, tremolo_dir
+outdir: "/Users/iglavinchesk/WP2/FINAL/local/out/te_merge"
+te_library: "/Users/iglavinchesk/WP2/data/01_annotations/ZymTri_2023.manCurTE.v1_0.fasta"
+# WT-parent assemblies the pbsv VCFs were called against (PacBio pipeline v2); DUP sequences come from here
+references:
+  IPO323:  "/Users/iglavinchesk/WP2/data/09_PacBio/parent_assemblies/IPO323_WT_parent.clean.fasta"
+  3D7:     "/Users/iglavinchesk/WP2/data/09_PacBio/parent_assemblies/3D7_WT_parent.clean.fasta"
+  IR0126B: "/Users/iglavinchesk/WP2/data/09_PacBio/parent_assemblies/IR0126B_WT_parent.clean.fasta"
+  IR0148B: "/Users/iglavinchesk/WP2/data/09_PacBio/parent_assemblies/IR0148B_WT_parent.clean.fasta"
+# step 5: joint pbsv calls (PacBio pipeline v2, step 08), TE-annotated per site
+joint_vcfs:
+  IPO323:  "/Users/iglavinchesk/WP2/data/09_PacBio/FINAL/SVs/IPO323.joint.pbsv.vcf.gz"
+  3D7:     "/Users/iglavinchesk/WP2/data/09_PacBio/FINAL/SVs/3D7.joint.pbsv.vcf.gz"
+  IR0126B: "/Users/iglavinchesk/WP2/data/09_PacBio/FINAL/SVs/IR0126B.joint.pbsv.vcf.gz"
+  IR0148B: "/Users/iglavinchesk/WP2/data/09_PacBio/FINAL/SVs/IR0148B.joint.pbsv.vcf.gz"
+# step 1: pbsv candidates
+sv_types: "INS,DEL,DUP"
+min_sv_len: 200
+max_sv_len: 20000
+# step 2: TE annotation of the SV sequence (minimap2 asm20, best alignment)
+min_pident: 70        # % identity
+min_qcov: 80          # % of the SV sequence aligned to the TE consensus
+# step 4: pbsv <-> TrEMOLO match
+merge_window: 10      # bp
