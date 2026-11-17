@@ -75,13 +75,13 @@ TE_GAIN_TYPES = {"INS", "DUP"}
 # population (T27) vs single colony (SC), 18 °C lines with SCs
 SC_LINES = ["1_IPO323-WT", "2_IPO323_+dim2", "3_IR0126B-WT", "4_IR0126B_-dim2"]
 SC_CONDITION = "18C"
-POP_SC_WINDOW = 500      # bp; an SC call is "also in the population" if a pop call of the same replicate is this close
+POP_SC_WINDOW = 10       # bp; an SC call is "also in the population" if a pop call of the same replicate is this close (was 500)
 POP_MATCH_RAW = True     # look up each side's kept calls among ALL TE calls of the other side (no freq/read/parent
                          # filter) — an SC insertion is often < 5 % / <= 2 reads in the population
 # unique insertions of one line (populations + SCs), TE gains only
 UNIQUE_STRAIN, UNIQUE_GENOTYPE = "IPO323", "WT"
 UNIQUE_TYPES = {"INS", "DUP"}
-SAME_SITE_BP = 20        # see cluster_insertions
+SAME_SITE_BP = 10        # see cluster_insertions (was 20)
 RECURRENT_SITE_BP = 500
 
 
