@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
-"""Chromatin (ChIP-seq) of the passenger copies in the IPO323 parents, all mapped on the IPO323 WT parent assembly
-(Supp Fig 10).
+"""Chromatin (ChIP-seq) of the passenger copies in the IPO323 parents, all mapped on the IPO323 WT parent assembly.
 
-Signal       WT-parent and +dim2-parent mean log2(ChIP / input) bigwigs (mean of 3 replicates, uniquely mapped reads,
-             Both all-read and uniquely mapped mean log2-ratio tracks are summarized. Each mode uses its matching
-             1x-normalized input track; bins / features below MIN_INPUT_COV are left out (NaN).
+Signal       WT-parent and +dim2-parent mean log2(ChIP / input) bigwigs. Both all-read and uniquely mapped mean 
+             log2-ratio tracks are summarized (mean of 3 replicates). Each mode uses its matching 1x-normalized 
+             input track; bins / features below MIN_INPUT_COV are left out (NaN).
 Features     from MAP_01 (k-mer mappability table): TE copies grouped passenger (fam_148 / 164 / 1222), pilot
              (fam_1058), other TEs; genes.
 Subgroups    passenger copies split (lib_groups: RNA_02 expressed_* + passenger_5mC_class) into not expressed, expressed with
-             a 5mC gain in +dim2 and expressed without; profiles and group tests for all passengers and per subgroup.
+             a 5mC gain in +dim2 and expressed without; profiles and group tests per subgroup.
 Profiles     passenger and other TE copies, strand-oriented: FLANK bp up- / downstream in FLANK_BINS bins + the body
              scaled to BODY_BINS bins; per bin the mean over copies (copies with too little input in that bin left
              out), SE. Profiles are written for all and uniquely mapped reads. Passenger profiles are split into the
-             three RNA / 5mC subgroups; the other-TE profile is a reproducible random subset of 200 copies.
+             three subgroups; the other-TE profile is a reproducible matched subset of 200 copies. TEs are matched by
+             same core / accessory compartment, similar length and flank TE content.
 Body means   per feature and line / mark: mean log2 ratio over the feature (if input coverage >= MIN_INPUT_COV).
-Signal       raw log2(ChIP / input); no genome-mean normalization.
-Group tests  per mark and group: WT vs +dim2 per feature, paired Wilcoxon; group means with 95 % CI. Passenger
-             subgroups and all other-TE copies, using uniquely mapped reads: Kruskal-Wallis omnibus and pairwise
-             Mann-Whitney U tests per mark and line, BH-adjusted across all pairwise tests. Because chromatin (above
-             all H3K27me3) differs strongly between core and accessory chromosomes (>= ACCESSORY_FROM) and the groups
-             differ in how many copies sit on accessory chromosomes, the pairwise tests are also run stratified by
-             compartment: van Elteren test (stratified Wilcoxon rank-sum, weights 1 / (n_stratum + 1)) -> P_stratified
-             (BH -> P_stratified_BH), plus Mann-Whitney within core and within accessory (P_core, P_accessory, BH).
-             Group summaries also give the median with a bootstrap 95 % CI (N_BOOT resamples).
+Signal       log2(ChIP / input); z-score
+Group tests  WT vs +dim2: each copy paired with itself (WT parent vs +dim2 parent, both on the WT parent assembly),
+             paired Wilcoxon per group and mark on genome z (P_paired_wilcoxon), BH over groups x marks
+             (P_paired_wilcoxon_BH).
+             Between groups within a line (passenger subgroups and the matched other-TE copies, uniquely mapped
+             reads): pairwise van Elteren test per mark and line, stratified by core / accessory compartment
+             (>= ACCESSORY_FROM; chromatin, above all H3K27me3, differs strongly between them and the groups differ
+             in their accessory share; stratified Wilcoxon rank-sum, weights 1 / (n_stratum + 1)) -> P_stratified,
+             BH over all pairs, marks and lines -> P_stratified_BH. n and median per compartment are descriptive
+             columns (no test). Group summaries: mean with 95 % CI and median with a bootstrap 95 % CI (N_BOOT).
 Mappability  k-mer (MAP_01) and, if present, read-based (Euler CHIP_00b_read_mappability.slurm output
              read_mappability_2wtParent_IPO323_WT_parent.tsv in local/out/CHIP/): % of the read pairs on a feature that
              are uniquely mapped (MAPQ >= 30), summed over the ChIP replicates and the input of each line.
@@ -64,8 +65,7 @@ MIN_INPUT_COV = 0.25      # unique input coverage (1x-normalised) below which a 
 ACCESSORY_FROM = 14      # chromosomes >= 14 = accessory
 N_BOOT = 2000            # bootstrap resamples for the median CI
 BOOT_SEED = 1
-OTHER_TE_PROFILE_N = 200
-OTHER_TE_PROFILE_SEED = 0
+NORM_BIN = 1000          # genome z: bin size (bp) of the genome-wide mean / SD (as CHIP_04 / CHIP_06)
 
 
 def bins_for(chrom, s, e, strand, clen):
@@ -138,16 +138,43 @@ def main():
     isp = f.group == "passenger"
     f.loc[isp, "subgroup"] = lib_groups.subgroup_of(f.loc[isp, "copy"]).to_numpy()
     print(f"passenger subgroups: {f.loc[isp, 'subgroup'].value_counts(dropna=False).to_dict()}")
+    # matched other TEs (lib_match; cases / pool sorted by copy id so the draw does not depend on row order)
+    import lib_match
+    f["flank_te"] = lib_match.flank_te_fraction(f, f[f.type == "TE"])
+    cases = f[isp & f.subgroup.notna()].sort_values("copy")
+    pool = f[f.group == "other TEs"].sort_values("copy")
+    used = lib_match.match(cases, pool)
+    f["matched_other_TE"] = f.index.isin(list(used))
+    f.loc[f.matched_other_TE, ["copy", "chrom", "start", "end", "length", "compartment", "flank_te"]].to_csv(
+        os.path.join(OUT, "IPO323_parents_matched_otherTEs.tsv"), sep="\t", index=False, float_format="%.4g")
+    print(f"matched other TEs: {int(f.matched_other_TE.sum())} for {len(cases)} passenger copies")
     bws = {(mode, g, m): pyBigWig.open(f"{BW}/{ln}_{m}_mean.{mode}.log2ratio.bw")
            for mode in ("unique", "all") for g, ln in LINES.items() for m in MARKS}
-    inp = {(mode, g): pyBigWig.open(f"{BW}/{ln}_input.{mode}.1x.bw")
-           for mode in ("unique", "all") for g, ln in LINES.items()}
+    # coverage filter: always the UNIQUE input (also for the all-read signal), so both read types keep the same bp
+    inp = {g: pyBigWig.open(f"{BW}/{ln}_input.unique.1x.bw") for g, ln in LINES.items()}
     clen = bws[("unique", "WT", MARKS[0])].chroms()
+    # genome z per line / mark / read type (bins with unique input >= MIN_INPUT_COV)
+    nrm, nrows = {}, []
+    for mode in ("unique", "all"):
+        for g in LINES:
+            for m in MARKS:
+                vs = []
+                for c, L in clen.items():
+                    nb = max(L // NORM_BIN, 1)
+                    ic = np.array(inp[g].stats(c, 0, L, type="mean", nBins=nb), float)
+                    v = np.array(bws[(mode, g, m)].stats(c, 0, L, type="mean", nBins=nb), float)
+                    vs.append(v[(np.nan_to_num(ic) >= MIN_INPUT_COV) & np.isfinite(v)])
+                v = np.concatenate(vs)
+                nrm[(mode, g, m)] = (v.mean(), v.std())
+                nrows.append({"line": g, "read_type": mode, "mark": m, "genome_mean": v.mean(), "genome_sd": v.std(),
+                              "n_bins": len(v)})
+    pd.DataFrame(nrows).to_csv(os.path.join(OUT, "IPO323_parents_genome_norm.tsv"), sep="\t", index=False,
+                               float_format="%.5g")
     # body means for every feature
     for mode in ("unique", "all"):
         suffix = "" if mode == "unique" else "_all"
         for g in LINES:
-            input_cov = np.array([inp[(mode, g)].stats(r.chrom, r.start - 1, r.end, type="mean")[0]
+            input_cov = np.array([inp[g].stats(r.chrom, r.start - 1, r.end, type="mean")[0]
                                   for r in f.itertuples()], float)
             if mode == "unique":
                 f[f"input_cov_{g}"] = input_cov
@@ -155,7 +182,9 @@ def main():
                 v = np.array([bws[(mode, g, m)].stats(r.chrom, r.start - 1, r.end, type="mean")[0]
                               for r in f.itertuples()], float)
                 v[~(np.nan_to_num(input_cov, nan=0) >= MIN_INPUT_COV)] = np.nan
-                f[f"{m}{suffix}_{g}"] = v
+                mu, sd = nrm[(mode, g, m)]
+                f[f"{m}{suffix}_{g}"] = (v - mu) / sd                    # genome z (used by every test below)
+                f[f"{m}{suffix}_{g}_raw"] = v                            # raw log2(ChIP / input)
     if os.path.exists(READ_MAP):                                # read-based mappability per line (ChIP + input)
         rm = pd.read_csv(READ_MAP, sep="\t")
         for g, ln in LINES.items():
@@ -166,29 +195,24 @@ def main():
         print(f"  NOTE: {READ_MAP} not found (Euler CHIP_read_mappability.slurm) -> k-mer mappability only")
     f.to_csv(os.path.join(OUT, "IPO323_parents_chip_per_feature.tsv"), sep="\t", index=False, float_format="%.4g")
 
-    # profiles of passenger copies (all and per subgroup) and a reproducible other-TE subset
-    passengers = f[f.group == "passenger"]
-    other_tes = f[f.group == "other TEs"]
-    other_te_copies = other_tes["copy"].drop_duplicates().sort_values()
-    if len(other_te_copies) < OTHER_TE_PROFILE_N:
-        raise ValueError(f"Need at least {OTHER_TE_PROFILE_N} other-TE copies for the profile; "
-                         f"found {len(other_te_copies)}")
-    sampled_copies = set(other_te_copies.sample(n=OTHER_TE_PROFILE_N, random_state=OTHER_TE_PROFILE_SEED))
-    other_te_sample = other_tes[other_tes["copy"].isin(sampled_copies)]
-    p = pd.concat([passengers, other_te_sample])
+    # profiles of the passenger copies per subgroup (no pooled passenger set; copies without a subgroup left out) and of
+    # the matched other TEs
+    passengers = f[(f.group == "passenger") & f.subgroup.notna()]
+    p = pd.concat([passengers, f[f.matched_other_TE]])     # other TEs = the matched set
     rows = []
     for mode in ("unique", "all"):
         for g in LINES:
             acc = {}
             for r in p.itertuples():
-                sets = [r.group] + ([r.subgroup] if isinstance(r.subgroup, str) else [])
+                sets = [r.subgroup] if r.group == "passenger" else [r.group]
                 for reg, i, a, b in bins_for(r.chrom, r.start - 1, r.end, r.strand, clen[r.chrom]):
-                    ic = inp[(mode, g)].stats(r.chrom, a, b, type="mean")[0]
+                    ic = inp[g].stats(r.chrom, a, b, type="mean")[0]                 # unique input
                     if ic is None or ic < MIN_INPUT_COV:
                         continue
                     for m in MARKS:
                         v = bws[(mode, g, m)].stats(r.chrom, a, b, type="mean")[0]
                         if v is not None:
+                            v = (v - nrm[(mode, g, m)][0]) / nrm[(mode, g, m)][1]          # genome z
                             for st in sets:
                                 acc.setdefault((st, m, reg, i), []).append(v)
             for (st, m, reg, i), v in acc.items():
@@ -204,8 +228,9 @@ def main():
     # group summaries + paired tests
     rows = []
     rng = np.random.default_rng(BOOT_SEED)
-    for grp in GROUPS[:1] + SUBGROUPS + GROUPS[1:]:
-        x = f[(f.group == grp) | (f.subgroup == grp)]
+    for grp in SUBGROUPS + [g for g in GROUPS if g != "passenger"]:      # passengers per subgroup only
+        x = f[(f.subgroup == grp) if grp in SUBGROUPS else
+              (f.matched_other_TE if grp == "other TEs" else (f.group == grp))]      # other TEs = matched set
         if not len(x):
             continue
         for m in MARKS:
@@ -229,6 +254,10 @@ def main():
                              "median_dim2_minus_WT": float((b[ok] - a[ok]).median()) if ok.any() else np.nan,
                              "P_paired_wilcoxon": P})
     s = pd.DataFrame(rows)
+    # BH over the paired WT vs +dim2 tests: one test per group x mark (the P is repeated on the WT and +dim2 rows)
+    t = s.drop_duplicates(["group", "mark"])[["group", "mark", "P_paired_wilcoxon"]].copy()
+    t["P_paired_wilcoxon_BH"] = bh(t.P_paired_wilcoxon.to_numpy())
+    s = s.merge(t[["group", "mark", "P_paired_wilcoxon_BH"]], on=["group", "mark"], how="left")
     s.to_csv(os.path.join(OUT, "IPO323_parents_chip_groups.tsv"), sep="\t", index=False, float_format="%.4g")
 
     # Compare passenger subgroups with each other and all other TEs, separately for each mark and line.
@@ -236,39 +265,22 @@ def main():
     comparison_groups = SUBGROUPS + ["other TEs"]
     for g in LINES:
         for m in MARKS:
-            sel = {group: (f.group == group) if group == "other TEs" else (f.subgroup == group)
+            sel = {group: f.matched_other_TE if group == "other TEs" else (f.subgroup == group)
                    for group in comparison_groups}
             values = {group: f.loc[sel[group], f"{m}_{g}"].dropna() for group in comparison_groups}
             comp = {group: f.loc[values[group].index, "compartment"].to_numpy() for group in comparison_groups}
-            valid = [v for v in values.values() if len(v)]
-            p_kw = stats.kruskal(*valid).pvalue if len(valid) == len(comparison_groups) else np.nan
             for group_a, group_b in combinations(comparison_groups, 2):
                 a_, b_ = values[group_a], values[group_b]
-                p_mwu = stats.mannwhitneyu(a_, b_, alternative="two-sided").pvalue if len(a_) and len(b_) \
-                    else np.nan
                 row = {"mark": m, "line": g, "group_a": group_a, "group_b": group_b,
-                       "n_a": len(a_), "n_b": len(b_), "P_kruskal_wallis": p_kw, "P_pairwise_MWU": p_mwu,
+                       "n_a": len(a_), "n_b": len(b_),
                        "P_stratified": van_elteren(a_.to_numpy(), b_.to_numpy(), comp[group_a], comp[group_b])}
                 for st in ("core", "accessory"):
                     xa, xb = a_[comp[group_a] == st], b_[comp[group_b] == st]
                     row.update({f"n_a_{st}": len(xa), f"n_b_{st}": len(xb),
-                                f"median_a_{st}": xa.median(), f"median_b_{st}": xb.median(),
-                                f"P_{st}": stats.mannwhitneyu(xa, xb, alternative="two-sided").pvalue
-                                if len(xa) and len(xb) else np.nan})
+                                f"median_a_{st}": xa.median(), f"median_b_{st}": xb.median()})   # descriptive
                 pair_rows.append(row)
     pairwise = pd.DataFrame(pair_rows)
-    pairwise["P_pairwise_MWU_BH"] = np.nan
-    valid = pairwise.P_pairwise_MWU.notna()
-    if valid.any():
-        pvals = pairwise.loc[valid, "P_pairwise_MWU"].to_numpy()
-        order = np.argsort(pvals)
-        adjusted = np.minimum.accumulate((pvals[order] * len(pvals) /
-                                          np.arange(1, len(pvals) + 1))[::-1])[::-1]
-        qvals = np.empty_like(pvals)
-        qvals[order] = np.minimum(adjusted, 1)
-        pairwise.loc[valid, "P_pairwise_MWU_BH"] = qvals
-    for col in ("P_stratified", "P_core", "P_accessory"):
-        pairwise[col + "_BH"] = bh(pairwise[col].to_numpy())
+    pairwise["P_stratified_BH"] = bh(pairwise["P_stratified"].to_numpy())
     pairwise.to_csv(os.path.join(OUT, "IPO323_parents_chip_group_pairwise.tsv"), sep="\t",
                     index=False, float_format="%.5g")
     print(s[["group", "mark", "line", "n", "n_total", "mean", "median_dim2_minus_WT", "P_paired_wilcoxon"]]

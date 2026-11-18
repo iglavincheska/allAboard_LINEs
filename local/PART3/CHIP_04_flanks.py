@@ -7,7 +7,7 @@ assembly (2own bigwigs / peaks), every site lifted from the WT parent assembly w
 new insertions = edges of the inserted copy in SC2) -> IPO323_flank_*.tsv; "2wtParent" = all four lines on the WT
 parent assembly (as before; robustness) -> IPO323_flank_*_2wtParent.tsv. Signal = mean-of-3-replicates log2(ChIP / input) bigwigs (uniquely mapped reads,
 data/08_ChIPseq/FINAL/2wtParent/4_bigwig/<line>_<mark>_mean.unique.log2ratio.bw), NORMALIZE: minus the genome-wide mean
-of that line and mark and, for "genome_z" (default), divided by its genome-wide SD (1-kb bins with unique input coverage
+of that line and mark and, for "genome_z" (default), divided by its genome-wide SD (CHIP_01: lib_chip.NORM_BIN bins with unique input coverage
 >= MIN_INPUT_COV); bp with unique input coverage below
 MIN_INPUT_COV in a line are left out for that line.
 
@@ -19,8 +19,8 @@ Sites (junctions, WT parent coordinates)
   passenger subgroups    old passenger copies (MAP_01 WT-parent table, fam_148 / 164 / 1222) split as Supp Fig 10
                          (lib_groups, RNA_02): not expressed / expressed, 5mC gain / expressed, no gain; junctions = start (upstream
                          flank) and end (downstream flank) of the copy
-  other TEs              matched other-TE copies (lib_match.py: one per old passenger copy, same core / accessory
-                         compartment, similar length and flank TE content; as CHIP_06); junctions = copy start / end
+  other TEs              the shared matched other-TE set (CHIP_00c: one per old passenger copy and new insertion, same
+                         core / accessory compartment, similar length and flank TE content); junctions = copy start / end
   random TE junction     N_RANDOM positions drawn uniformly over TE bp (Earl Grey copies of MAP_01, as the TE universe of
                          Supp Fig 9; seed RANDOM_SEED); junction = the point, both sides
 Flanks  both sides pooled by distance from the junction, FLANK_MIN to FLANK_MAX bp, in WINDOW-bp windows (first window
@@ -49,17 +49,18 @@ Outputs  local/out/CHIP/IPO323_flank_sites.tsv          one row per site: group,
          local/out/CHIP/IPO323_flank_genome_means.tsv   genome-wide mean per line / mark
          local/out/CHIP/IPO323_flank_robust.tsv         rank-based per-site tests vs matched TEs (MWU, Hodges-Lehmann,
                                                          > matched-TE Q75, rank ANCOVA; WT - +dim2 per site), BH
-         local/out/CHIP/IPO323_body_ancova.tsv          TE body ANCOVA per genotype / mark (old passengers vs matched
-                                                         TEs; genome z), BH; IPO323_body_interaction.tsv: WT x +dim2
          local/out/CHIP/IPO323_flank_slopes.tsv         after ~ before slope per genotype, mark, flank, group
-Needs  pyBigWig, scipy.  Run (after MAP_01, RNA_02, CHIP_00a, CHIP_03): python CHIP_04_flanks.py
+Shared   genome mean / SD from CHIP_01 (lib_chip.norm); TE-body values (window -1 of a) from CHIP_06; the TE-body
+         ANCOVA is in CHIP_10. Peak-coverage mask: input of the same read set (lib_chip).
+Needs  pyBigWig, scipy.  Run (after MAP_01, RNA_02, CHIP_00a, CHIP_00c, CHIP_01, CHIP_03, CHIP_06): python CHIP_04_flanks.py
 """
 import os
 import numpy as np
 import pandas as pd
 import pyBigWig
 from scipy import stats
-import lib_match
+import lib_chip as C
+import lib_stats
 
 WP2 = os.environ.get("WP2_ROOT", "/Users/iglavinchesk/WP2")
 LOCAL_OUT = os.environ.get("LOCAL_OUT", f"{WP2}/FINAL/local/out")
@@ -97,7 +98,6 @@ MIN_INPUT_COV = 0.25
 PEAK_DENOM = "mappable"    # b: flank peak coverage per mappable bp ("mappable", as Supp Fig 10b) or per bp ("all");
                            # applies to the unique-read peaks only - the all-read peaks always use all flank bp
 MIN_MAPPABLE_BP = 200      # b: sites with fewer mappable flank bp get no peak coverage
-NORM_BIN = 1000
 NORMALIZE = "genome_z"    # "genome_mean": subtract the genome-wide mean log2 ratio of the line / mark; "genome_z":
                           # also divide by its genome-wide SD (equalises library dynamic range; as Fig 3c/d, CHIP_06)
 OTHER = "other TEs"       # matched other-TE copies (copy edges): one per old passenger copy, same core / accessory
@@ -107,14 +107,7 @@ MATCH_LEN_WIDE = (0.5, 2.0)
 MATCH_SEED = 1
 
 
-def bh(p):
-    p = np.asarray(p, float)
-    o = np.argsort(p)
-    q = p[o] * len(p) / np.arange(1, len(p) + 1)
-    q = np.minimum.accumulate(q[::-1])[::-1]
-    out = np.empty_like(q)
-    out[o] = np.minimum(q, 1)
-    return out
+bh = lib_stats.bh                                  # one implementation (NaN-safe)
 
 
 def bw_dir(l):
@@ -189,11 +182,9 @@ def main():
         g = r.subgroup
         rows.append({"site": r.copy, "group": g, "family": r.family, "chrom": r.chrom, "j_left": r.start - 1,
                      "j_right": r.end})
-    # matched other TEs (lib_match: same rule and seed as CHIP_06 on the WT parent assembly)
-    te["compartment"] = lib_match.compartment(te.chrom)
-    te["flank_te"] = lib_match.flank_te_fraction(te, te)
-    used = lib_match.match(te.loc[p.index], te[te.group == "other TEs"])
-    for r in te.loc[sorted(used)].itertuples():
+    # matched other TEs: the shared set of CHIP_00c (the same copies as in every PART3 script)
+    used = set(pd.read_csv(os.path.join(OUT, "IPO323_matched_otherTEs.tsv"), sep="\t")["copy"])
+    for r in te[te["copy"].isin(used)].itertuples():
         rows.append({"site": r.copy, "group": OTHER, "family": r.family, "chrom": r.chrom, "j_left": r.start - 1,
                      "j_right": r.end})
     rng = np.random.default_rng(RANDOM_SEED)
@@ -222,21 +213,11 @@ def main():
     bws = {(l, m): pyBigWig.open(f"{bw_dir(l)}/{l}_{m}_mean.unique.log2ratio.bw") for l in LINES for m in MARKS}
     inp = {l: pyBigWig.open(f"{bw_dir(l)}/{l}_input.unique.1x.bw") for l in LINES}
     clens = {l: inp[l].chroms() for l in LINES}
-    gm, gsd = {}, {}
+    gm, gsd = {}, {}                               # genome mean / SD: CHIP_01 (lib_chip.norm), unique reads
     for l in LINES:
-        acc = {m: [0.0, 0, 0.0] for m in MARKS}
-        for c, L in clens[l].items():
-            nb = max(L // NORM_BIN, 1)
-            ic = np.array(inp[l].stats(c, 0, L, type="mean", nBins=nb), float)
-            for m in MARKS:
-                v = np.array(bws[(l, m)].stats(c, 0, L, type="mean", nBins=nb), float)
-                ok = (np.nan_to_num(ic) >= MIN_INPUT_COV) & np.isfinite(v)
-                acc[m][0] += v[ok].sum()
-                acc[m][1] += ok.sum()
-                acc[m][2] += (v[ok] ** 2).sum()
         for m in MARKS:
-            gm[(l, m)] = acc[m][0] / acc[m][1]
-            gsd[(l, m)] = np.sqrt(acc[m][2] / acc[m][1] - gm[(l, m)] ** 2) if NORMALIZE == "genome_z" else 1.0
+            mu, sd = C.norm(l, "2own" if (own and l == SC2) else "2wtParent", m, "unique")
+            gm[(l, m)], gsd[(l, m)] = mu, (sd if NORMALIZE == "genome_z" else 1.0)
     pd.DataFrame([{"line": l, "mark": m, "genome_mean_log2ratio": gm[(l, m)], "genome_sd": gsd[(l, m)],
                    "normalize": NORMALIZE} for l in LINES for m in MARKS]) \
         .to_csv(os.path.join(OUT, f"IPO323_flank_genome_means{SUF}.tsv"), sep="\t", index=False, float_format="%.5g")
@@ -296,34 +277,19 @@ def main():
                     for l in pair_lines:
                         W[(l, m)][i, :, 0] += np.bincount(w, weights=dv[(l, m)][shared], minlength=nwin)
                         W[(l, m)][i, :, 1] += np.bincount(w, minlength=nwin)
-    # TE body (copies only: j_right > j_left; new insertions and random junctions have no body in the parent)
-    Bsum = {(l, m): np.full(len(s), np.nan) for l in LINES for m in MARKS}
-    Braw = {(l, m): np.full(len(s), np.nan) for l in LINES for m in MARKS}    # raw log2 ratio (no normalisation)
-    Bmap = {l: np.full(len(s), np.nan) for l in LINES}      # mappable bp per copy per line (bodies stay per-line:
-    Blen = {l: np.full(len(s), np.nan) for l in LINES}      # lifted copies differ in length, bp are not 1:1)
-    for i, r in enumerate(s.itertuples()):
-        if r.group != NEW and r.j_right <= r.j_left:            # random junctions: no body
-            continue
-        for l in LINES:
-            if r.group == NEW and not (own and l == SC2):       # new insertions: body only in SC2 (own assembly)
-                continue
-            ch, jl, jr = coords(l, r)
-            if ch not in clens[l] or jr <= jl:
-                continue
-            ok_in = np.nan_to_num(np.array(inp[l].values(ch, jl, jr), float)) >= MIN_INPUT_COV
-            Bmap[l][i] = int(ok_in.sum())           # mappable bp of this copy in this line
-            Blen[l][i] = int(jr - jl)               # copy length in this line
-            for m in MARKS:
-                v = np.array(bws[(l, m)].values(ch, jl, jr), float)
-                ok = ok_in & np.isfinite(v)
-                if ok.any():
-                    Bsum[(l, m)][i] = (v[ok].mean() - gm[(l, m)]) / gsd[(l, m)]
-                    Braw[(l, m)][i] = v[ok].mean()
-    for (l, m), v in Bsum.items():
-        s[f"{m}_{l}_body"] = v
+    # TE body: from CHIP_06 (the one per-copy body calculator; same mask and genome z), matched by copy id; new
+    # insertions only in SC2 (own assembly; their copy id = chrom:pos of the WT-parent site)
+    bod = pd.read_csv(os.path.join(OUT, "IPO323_lines_body_per_copy.tsv"), sep="\t", low_memory=False)
+    bmap = {C.WT_P: "2wtParent", SC2: "2own" if own else "2wtParent", C.D_P: "2wtParent", C.D_E: "2wtParent"}
     for l in LINES:
-        s[f"{l}_body_mappable_bp"] = Bmap[l]
-        s[f"{l}_body_bp"] = Blen[l]
+        bl = bod[(bod.line == l) & (bod.mapping == bmap[l])].drop_duplicates("copy_id").set_index("copy_id")
+        if not len(bl):
+            print(f"  WARNING: no CHIP_06 bodies for {l} ({bmap[l]}) -> body columns empty")
+        for m in MARKS:
+            s[f"{m}_{l}_body"] = s.site.map(bl[m]) if len(bl) else np.nan                   # genome z
+            s[f"{m}_{l}_body_raw"] = s.site.map(bl[f"{m}_raw"]) if len(bl) else np.nan      # raw log2 ratio
+        s[f"{l}_body_mappable_bp"] = s.site.map(bl.mappable_bp) if len(bl) else np.nan
+        s[f"{l}_body_bp"] = s.site.map(bl.length) if len(bl) else np.nan
     win_mean = {k: (np.where(v[..., 1] > 0, v[..., 0] / np.where(v[..., 1] > 0, v[..., 1], 1), np.nan) - gm[k])
                 / gsd[k] for k, v in W.items()}
     centres = [(FLANK_MIN + WINDOW) / 2] + [w + WINDOW / 2 for w in range(WINDOW, FLANK_MAX, WINDOW)]
@@ -339,16 +305,18 @@ def main():
     for l in LINES:
         for m in MARKS:
             for nm, rr in C_FLANKS.items():
-                s[f"{m}_{l}_{nm}"] = flank_mean(l, m, rr)
+                s[f"{m}_{l}_{nm}"] = flank_mean(l, m, rr)                                  # genome z
+                s[f"{m}_{l}_{nm}_raw"] = flank_mean(l, m, rr) * gsd[(l, m)] + gm[(l, m)]   # raw log2 ratio
 
     peak_mb = {}
     # ---- peak coverage ----------------------------------------------------------------------------------------
     # PEAK_DENOM "mappable": % of the mappable flank bp (unique input >= MIN_INPUT_COV in that line) inside consensus
     # peaks (as Supp Fig 10b for the bodies; unmappable bp cannot carry a peak); "all": % of all flank bp
     # peak sets of unique reads (6_peaksets; mappable = unique input) and of all reads incl. multimappers
-    # (6_peaksets_all, 08b / 09b_*_all.sh; mappable = all-read input) -> columns peakcov_* / peakcov_all_*
+    # (6_peaksets_all, 08b / 09b_*_all.sh) -> columns peakcov_* / peakcov_all_*; mappable bp = input of the same read
+    # set >= MIN_INPUT_COV (unique input for unique peaks, all-read input for all-read peaks; lib_chip)
     for rd, pfx in (("unique", "peakcov"), ("all", "peakcov_all")):
-        inp_r = {l: pyBigWig.open(f"{bw_dir(l)}/{l}_input.{rd}.1x.bw") for l in LINES}
+        inp_r = {l: pyBigWig.open(f"{bw_dir(l)}/{l}_input.{rd}.1x.bw") for l in LINES}   # input of that read set
         masks = {}
         for l in LINES:
             for i, r in enumerate(s.itertuples()):
@@ -358,7 +326,7 @@ def main():
                     a, b = max(a, 0), min(b, clens[l].get(ch, 0))
                     if b > a:
                         mk = (np.nan_to_num(np.array(inp_r[l].values(ch, a, b), float)) >= MIN_INPUT_COV) \
-                            if (PEAK_DENOM == "mappable" and rd == "unique") else np.ones(b - a, bool)
+                            if PEAK_DENOM == "mappable" else np.ones(b - a, bool)
                         segs.append((a, b, mk))
                 masks[(l, i)] = (ch, segs)
         for l in LINES:
@@ -465,7 +433,8 @@ def main():
                     rr.append({"genotype": gt, "mark": m, "group": g, "window": w, "distance": centres[w],
                                "region": "flank", "mean": x.mean() if len(x) else np.nan,
                                "se": x.std(ddof=1) / np.sqrt(len(x)) if len(x) > 1 else np.nan, "n": len(x)})
-                x = (Braw[(ev, m)][idx] - gm[(ev, m)]) - (Braw[(par, m)][idx] - gm[(par, m)])
+                x = ((s.loc[idx, f"{m}_{ev}_body_raw"] - gm[(ev, m)]) -
+                     (s.loc[idx, f"{m}_{par}_body_raw"] - gm[(par, m)])).to_numpy()
                 x = x[np.isfinite(x)]
                 if len(x):
                     rr.append({"genotype": gt, "mark": m, "group": g, "window": -1, "distance": np.nan,
@@ -516,66 +485,7 @@ def main():
     c.to_csv(os.path.join(OUT, f"IPO323_flank_ancova{SUF}.tsv"), sep="\t", index=False, float_format="%.5g")
     print(c[~c.term.isin(["intercept", "before"])].round(4).to_string())
 
-    # ---- TE body ANCOVA (copies only: old passenger subgroups vs matched other TEs) -------------------------------
-    # per genotype and mark: body_after ~ body_before + group (reference = matched other TEs); and one model over both
-    # genotypes for WT vs +dim2: after ~ before x genotype + group x genotype (reference +dim2) -> group x WT term
-    def ols(X, y):
-        beta, *_ = np.linalg.lstsq(X, y, rcond=None)
-        res = y - X @ beta
-        dof = len(y) - X.shape[1]
-        se_ = np.sqrt(np.diag((res @ res / dof) * np.linalg.inv(X.T @ X)))
-        return beta, se_, dof
-
-    ba, bi = [], []
-    for m in MARKS:
-        parts = []
-        for gt, (par, ev) in PAIRS.items():
-            q = s[s.group.isin(SUBGROUPS + [OTHER])][["group", f"{m}_{par}_body", f"{m}_{ev}_body"]].dropna()
-            q.columns = ["group", "before", "after"]
-            parts.append(q.assign(wt=float(gt == "WT")))
-            X = np.column_stack([np.ones(len(q)), q.before] + [(q.group == g).to_numpy(float) for g in SUBGROUPS])
-            beta, se_, dof = ols(X, q.after.to_numpy())
-            tc = stats.t.ppf(0.975, dof)
-            for k_, g in enumerate(SUBGROUPS):
-                j = 2 + k_
-                ba.append({"genotype": gt, "mark": m, "term": g, "reference": OTHER, "coef": beta[j], "se": se_[j],
-                           "ci_lo": beta[j] - tc * se_[j], "ci_hi": beta[j] + tc * se_[j],
-                           "P": 2 * stats.t.sf(abs(beta[j] / se_[j]), dof), "n": len(q),
-                           "n_group": int((q.group == g).sum()), "slope_before": beta[1]})
-        q = pd.concat(parts, ignore_index=True)
-        G = [(q.group == g).to_numpy(float) for g in SUBGROUPS]
-        X = np.column_stack([np.ones(len(q)), q.before, q.wt, q.before * q.wt] + G + [gg * q.wt.to_numpy() for gg in G])
-        beta, se_, dof = ols(X, q.after.to_numpy())
-        tc = stats.t.ppf(0.975, dof)
-        for k_, g in enumerate(SUBGROUPS):
-            j = 4 + len(SUBGROUPS) + k_
-            bi.append({"mark": m, "group": g, "reference": OTHER, "interaction_WT_minus_dim2": beta[j], "se": se_[j],
-                       "ci_lo": beta[j] - tc * se_[j], "ci_hi": beta[j] + tc * se_[j],
-                       "P": 2 * stats.t.sf(abs(beta[j] / se_[j]), dof), "n": len(q)})
-    if own:                                                    # new insertions: level in SC2 vs matched TEs (no
-        par, ev = PAIRS["WT"]                                  # parental body, so no "before"; not an ANCOVA)
-        for m in MARKS:
-            q = s[s.group.isin([NEW, OTHER])][["group", f"{m}_{ev}_body"]].dropna()
-            q.columns = ["group", "after"]
-            if (q.group == NEW).sum() < 3:
-                continue
-            X = np.column_stack([np.ones(len(q)), (q.group == NEW).to_numpy(float)])
-            beta, se_, dof = ols(X, q.after.to_numpy())
-            tc = stats.t.ppf(0.975, dof)
-            ba.append({"genotype": "WT", "mark": m, "term": NEW, "reference": OTHER, "model": "level_SC2",
-                       "coef": beta[1], "se": se_[1], "ci_lo": beta[1] - tc * se_[1], "ci_hi": beta[1] + tc * se_[1],
-                       "P": 2 * stats.t.sf(abs(beta[1] / se_[1]), dof), "n": len(q),
-                       "n_group": int((q.group == NEW).sum()), "slope_before": np.nan,
-                       "P_MWU": stats.mannwhitneyu(q.after[q.group == NEW], q.after[q.group == OTHER]).pvalue})
-    BA, BI = pd.DataFrame(ba), pd.DataFrame(bi)
-    BA["model"] = BA.get("model", pd.Series(index=BA.index, dtype=object)).fillna("ancova")
-    BA["P_BH"] = bh(BA.P.to_numpy())
-    BI["P_BH"] = bh(BI.P.to_numpy())
-    BA.to_csv(os.path.join(OUT, f"IPO323_body_ancova{SUF}.tsv"), sep="\t", index=False, float_format="%.5g")
-    BI.to_csv(os.path.join(OUT, f"IPO323_body_interaction{SUF}.tsv"), sep="\t", index=False, float_format="%.5g")
-    print("body ANCOVA vs matched TEs:\n" + BA[["genotype", "mark", "term", "coef", "P_BH"]].round(3).to_string(index=False))
-    print("body WT - +dim2 interaction:\n" + BI[["mark", "group", "interaction_WT_minus_dim2", "P_BH"]].round(3)
-          .to_string(index=False))
+    # (TE body ANCOVA: CHIP_10, on the CHIP_06 bodies of every line on its own assembly)
 
     # ---- robustness (rank-based; per site) and slope homogeneity ------------------------------------------------
     # per site change (genome z) in each flank set; every group vs the matched other TEs:

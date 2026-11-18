@@ -1,5 +1,4 @@
-"""Matched other-TE subset shared by CHIP_04 (flanks, Fig 3e/f, Supp Fig 12) and CHIP_06 (bodies / profiles, Fig 3c/d,
-Supp Fig 13): one other-TE copy per passenger copy, without replacement, from the same core / accessory compartment,
+"""Matching rule of the matched other-TE set (drawn once, by CHIP_00c_matched_otherTEs.py): one other-TE copy per passenger copy, without replacement, from the same core / accessory compartment,
 of similar length and with a similar TE content of its flanks (fraction of TE bp in FLANK_FROM-FLANK_TO bp on both
 sides; nested / TE-embedded copies are then matched by TE-embedded copies). Tolerances are widened step by step
 (STEPS) when no candidate is left."""
@@ -35,11 +34,12 @@ def flank_te_fraction(t, all_te):
     return np.array(out)
 
 
-def match(cases, pool, seed=MATCH_SEED):
-    """cases / pool: DataFrames with compartment, length, flank_te; returns the pool index labels chosen (one per case
-    where possible), in the order of a seeded random permutation of the cases."""
+def match_pairs(cases, pool, seed=MATCH_SEED):
+    """cases / pool: DataFrames with compartment, length, flank_te; returns {case index label: pool index label} (one
+    pool copy per case where possible), cases taken in the order of a seeded random permutation."""
     rng = np.random.default_rng(seed)
     used = set()
+    pairs = {}                          # case index label -> pool index label
     pc, pl, pf = pool.compartment.to_numpy(), pool.length.to_numpy(), pool.flank_te.to_numpy()
     idx = pool.index.to_numpy()
     free = np.ones(len(pool), bool)
@@ -57,6 +57,7 @@ def match(cases, pool, seed=MATCH_SEED):
                 j = rng.choice(np.flatnonzero(ok))
                 free[j] = False
                 used.add(idx[j])
+                pairs[i] = idx[j]
                 n_step[k] += 1
                 achieved.append((pl[j] / r.length if r.length else np.nan,
                                  abs(pf[j] - r.flank_te) if np.isfinite(r.flank_te) else np.nan))
@@ -75,4 +76,9 @@ def match(cases, pool, seed=MATCH_SEED):
             print(f"    achieved: length ratio median {np.nanmedian(a[:, 0]):.2f} "
                   f"(90th pct of |log2| {np.nanpercentile(np.abs(np.log2(a[:, 0])), 90):.2f}); "
                   f"|dTE| median {np.nanmedian(a[:, 1]):.3f}, max {np.nanmax(a[:, 1]):.3f}")
-    return sorted(used)
+    return pairs
+
+
+def match(cases, pool, seed=MATCH_SEED):
+    """pool index labels chosen (one per case where possible); see match_pairs."""
+    return sorted(match_pairs(cases, pool, seed).values())
