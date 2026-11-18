@@ -62,7 +62,8 @@ Outputs (local/out/LINEs/; reader in brackets):
   05.LINEs.1_3prime_fam1058_representative.fa  8    [RNA_02, LINE_03]
   05.LINEs.1_3prime_vs_fam1058_hsps.tsv        8    [Fig2]
   05.LINEs.1_3prime_control_genome_hits.tsv    8b   [SuppFig4]
-  05.LINEs.1_passenger_genome_hits.tsv         8c   [SuppFig4]
+  05.LINEs.1_passenger_genome_hits.tsv         8c   [SuppFig4, SuppTables]
+  05.LINEs.1_group_consensus_vs_library.tsv    8d   [SuppTables]
   05.LINEs.1_engine_structure.tsv              9    [Fig2]
 Section summaries are printed to the log. No figures (all figures are made in figures/).
 The parental fam_1058 engine search (old sections 8/9) is LINE_03_fam1058_engines_parents.py; the active copy vs
@@ -913,6 +914,42 @@ else:
                   f"bp, E <= 1e-5): hits by class of the overlapping TE (in_shared_3prime = hit within the 3' stretch "
                   f"shared with fam_{ENGINE_FAMILY}):")
             print(pd.crosstab(ph.category, ph.in_shared_3prime, margins=True).to_string())
+
+            # -------------------------------------------------------------------
+            # 8d. do the passengers match any OTHER TE family? EVERY group consensus (the passengers and the
+            #     fam_1058 group, as the contrast) is aligned to the curated TE library (all families, blastn
+            #     >= CONTROL_MIN_BP), keeping the best HSP per library family. The point is the ranking: if a
+            #     family outside fam 148/164/1222 and the pilot matched better, it would appear here.
+            #     (Supp Table 3)
+            # -------------------------------------------------------------------
+            afa = os.path.join(tmp, "all_group_consensus.fa")
+            write_fasta(afa, [(g_, gcons[g_]) for g_ in sorted(gcons)])
+            gl = blast(afa, TE_LIBRARY, os.path.join(tmp, "group_consensus_vs_library.tsv"))
+            gl = gl[gl.length >= CONTROL_MIN_BP].copy()
+            if len(gl):
+                gl["library_family"] = gl.sseqid.map(lambda x: f"fam_{fam_of(x)}" if fam_of(x) else x)
+                gl["library_class"] = gl.sseqid.str.split("#").str[-1]
+                gl["query_family"] = gl.qseqid.map(maj)
+                gl = gl.sort_values("bitscore", ascending=False).groupby(
+                    ["qseqid", "library_family"], as_index=False).first()
+                gl["consensus_covered_pct"] = 100 * (gl.qend - gl.qstart + 1) / gl.qlen
+                gl["rank_for_the_group"] = gl.groupby("qseqid").bitscore.rank(ascending=False, method="min")
+                gl["is_passenger_or_pilot"] = gl.library_family.str.replace("fam_", "", regex=False).isin(
+                    PASSENGER_FAMILIES + [ENGINE_FAMILY])
+                gl = gl.sort_values(["qseqid", "bitscore"], ascending=[True, False])
+                gl[["qseqid", "query_family", "qlen", "rank_for_the_group", "library_family", "library_class",
+                    "is_passenger_or_pilot", "pident", "length", "qstart", "qend", "consensus_covered_pct",
+                    "sstart", "send", "slen", "evalue", "bitscore"]].to_csv(
+                    os.path.join(OUT_DIR, "05.LINEs.1_group_consensus_vs_library.tsv"), sep="\t", index=False)
+                other = gl[~gl.is_passenger_or_pilot]
+                print(f"\n8d. the {gl.qseqid.nunique()} group consensuses vs the curated TE library "
+                      f"(>= {CONTROL_MIN_BP} bp, best HSP per family): "
+                      f"{gl.library_family.nunique()} of the library's families matched, "
+                      f"{other.library_family.nunique()} of them outside fam "
+                      f"{','.join(PASSENGER_FAMILIES + [ENGINE_FAMILY])}")
+                print(gl[gl.rank_for_the_group <= 4][["qseqid", "rank_for_the_group", "library_family", "pident",
+                                                      "length", "consensus_covered_pct", "bitscore"]]
+                      .round(1).to_string(index=False))
 
 # ---------------------------------------------------------------------------
 # 9. structure of the transposed fam_1058 copy (the section-8 fam_1058 representative, sense orientation):

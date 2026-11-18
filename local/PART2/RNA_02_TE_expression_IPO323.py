@@ -23,7 +23,11 @@ Profile (Fig 2f; Supp Fig 6 --extra profile): data/05_RNAseq/FINAL/6_profiles (1
   from the parent bigwigs (lib5mc.PARENT_BW).
 
 Outputs (local/out/RNA/):
-  IPO323_TE_copies_expression.tsv       every TE copy: counts summary, min / max set per genotype, group, log2FC, Δ5mC
+  IPO323_TE_copies_expression.tsv       every TE copy: counts summary, min / max set per genotype, group, log2FC, Δ5mC,
+                                        expressed_WT / expressed_dim2 (quantification rule, per genotype) and
+                                        passenger_5mC_class (expressed passengers: silenced / escaped)
+  IPO323_groups_5mC_matched.tsv         Fig 2g/h: Δ5mC of every pilot / passenger copy >= MATCH_MIN_LEN bp + a matched
+                                        other-TE control (length and CpG density)
   IPO323_expressed_copies_per_family.tsv  fam 1058 / 148 / 164 / 1222 (+ all TEs): copies, min and max expressed, WT / +dim2
   IPO323_expressed_copies_overlap.tsv   per group x genotype: copies in each combination of min / max / >= CPM (Venn)
   IPO323_groups_log2FC_5mC.tsv          quantification set used in Fig 2g-i, with group
@@ -65,6 +69,18 @@ DE_MIN_CPM = 1.0         # >= this CPM (TElocal counts / all counted reads of th
 DE_MIN_REPS = 2          # ... in >= this many of the 3 replicates, in EITHER genotype (no selection on WT only)
 DE_SENSITIVITY_CPM = [0.5]   # same tests repeated at these thresholds (sensitivity, IPO323_groups_tests.tsv)
 DE_REQUIRE_UNIQUE = False    # True: copy must also be in the min set (unique reads); off -> identical copies are kept
+# expressed_WT / expressed_dim2 (copy table) = the quantification rule above in that genotype; every downstream script
+# (Fig2.py, SuppTables.py) reads these columns instead of recomputing the rule
+# passenger 5mC class (copy table, passenger_5mC_class): expressed passenger copies (expressed_WT or expressed_dim2)
+# with a Δ5mC: silenced = Δ5mC (+dim2 - WT) > PASSENGER_GAIN_PP, escaped = <= PASSENGER_GAIN_PP; empty otherwise
+PASSENGER_GAIN_PP = 10.0     # % points; same cut-off as RNA_03 GAIN_PP and RNA_08 GAIN_ALL_PP
+# matched other-TE control for the Δ5mC comparison (Fig 2g/h, IPO323_groups_5mC_matched.tsv)
+MATCH_MIN_LEN = 500          # shortest copy kept (bp). Copies below this carry few CpG sites and hardly gain methylation
+#                              whatever their expression (median +1 point under 500 bp, +47 above). 0 = no filter
+MATCH_LEN_SCALE, MATCH_CPG_SCALE = 0.3, 0.10   # nearest other-TE copy without replacement (longest target first),
+#                              distance = (dlog10 length / MATCH_LEN_SCALE)^2 + (dlog10 CpG density / MATCH_CPG_SCALE)^2
+#                              (log10 CpG density has sd 0.31 over the copies, log10 length 0.44). CpG density = CpG
+#                              sites with data in +dim2 per bp of the copy outside CDS (the bp the Δ5mC is a mean over)
 # profile: copy set(s) the profile is built for -> IPO323_1058_profile_*<suffix>.tsv.
 # "full_ORF" = the expressed copies with full ORF1 + ORF2 ("potentially active", LINE_03 rule; the 5 copies of
 # Supp Fig 8), read from LINE_05 (FULL_ORF_TAB); skipped with a note until LINE_05 has been run (LINE_05 needs this
@@ -192,18 +208,26 @@ def main():
     vals = [mc_key.get((c, s, e), (np.nan, np.nan, np.nan)) for c, s, e in zip(tab.Chr, tab.Start, tab.End)]
     tab["meth_WT"], tab["meth_dim2"], tab["delta5mC"] = zip(*vals)
     tab.loc[tab.deleted_in_dim2, ["log2FC_shrunk", "delta5mC", "meth_dim2"]] = np.nan
+    # expressed per genotype (quantification rule: >= DE_MIN_CPM in >= DE_MIN_REPS of 3 replicates, TElocal CPM)
+    raw = {}
+    for g, col in (("WT", "expressed_WT"), ("+dim2", "expressed_dim2")):
+        raw[g] = (tab[[f"cpm_{g}_{r}" for r in REPS]] >= DE_MIN_CPM).sum(axis=1) >= DE_MIN_REPS
+        tab[col] = (raw[g] & tab[f"min_{g}"]) if DE_REQUIRE_UNIQUE else raw[g]
+    tab.loc[tab.deleted_in_dim2, "expressed_dim2"] = False
+    pas = (tab.group == "passenger") & (tab.expressed_WT | tab.expressed_dim2) & tab.delta5mC.notna()
+    tab["passenger_5mC_class"] = np.where(~pas, "",
+                                          np.where(tab.delta5mC > PASSENGER_GAIN_PP, "silenced", "escaped"))
+    print("passenger 5mC class (expressed passengers):",
+          tab.loc[pas, "passenger_5mC_class"].value_counts().to_dict())
     tab.index.name = "copy"
     tab.reset_index().to_csv(os.path.join(OUT, "IPO323_TE_copies_expression.tsv"), sep="\t", index=False,
                              float_format="%.5g")
 
     # Supp Fig 6b: copies per family / group: all copies, detection sets (min, max) and the quantification rule
     # (>= DE_MIN_CPM in >= DE_MIN_REPS replicates of that genotype, TElocal counts)
-    for g in GENOTYPES:
-        tab[f"cpm_ok_{g}"] = (tab[[f"cpm_{g}_{r}" for r in REPS]] >= DE_MIN_CPM).sum(axis=1) >= DE_MIN_REPS
-        tab[f"cpm_raw_{g}"] = tab[f"cpm_ok_{g}"] & ~(tab.deleted_in_dim2 if g == "+dim2" else False)   # for the Venn
-        if DE_REQUIRE_UNIQUE:                                   # quantified = >= CPM AND unique-supported (nested in min)
-            tab[f"cpm_ok_{g}"] &= tab[f"min_{g}"]
-    tab.loc[tab.deleted_in_dim2, "cpm_ok_+dim2"] = False
+    for g, col in (("WT", "expressed_WT"), ("+dim2", "expressed_dim2")):
+        tab[f"cpm_ok_{g}"] = tab[col]                           # = expressed_<genotype> of the copy table
+        tab[f"cpm_raw_{g}"] = raw[g] & ~(tab.deleted_in_dim2 if g == "+dim2" else False)   # for the Venn
     rows = []
     units = [("family", f, tab.family == f) for f in [PILOT_FAM] + PASSENGER_FAMS] + \
             [("group", "pilot", tab.group == "pilot"), ("group", "passenger", tab.group == "passenger"),
@@ -257,8 +281,40 @@ def main():
     pd.DataFrame(trows).to_csv(os.path.join(OUT, "IPO323_groups_tests.tsv"), sep="\t", index=False,
                                float_format="%.4g")
     print(pd.DataFrame(trows).to_string(index=False))
+    matched_5mC()
     for pset, suffix in PROFILE_SETS.items():
         profile(tab, sel, pset, suffix)
+
+
+def matched_5mC():
+    """Fig 2g/h: Δ5mC of every pilot and passenger copy of the IPO323 parents (5mC in both genotypes, >= MATCH_MIN_LEN
+    bp) and, as control, one other-TE copy per pilot / passenger copy matched on log10 length and log10 CpG density
+    (nearest unused copy, longest target first). Independent of expression: every copy with 5mC data."""
+    m = pd.read_csv(MC_COPIES, sep="\t", dtype={"family": str})
+    m = m[(m.strain == "IPO323") & m.delta_mut_wt.notna() & (m.len_bp >= MATCH_MIN_LEN)].copy()
+    m["cpg_density"] = m.n_cpg_plus / m.len_noCDS_bp.replace(0, np.nan)
+    m = m[m.cpg_density.gt(0)].copy()
+    m["fam"] = m.family.astype(str).str.extract(r"(\d+)$")[0]
+    m["group"] = np.where(m.fam.eq(PILOT_FAM), "pilot", np.where(m.fam.isin(PASSENGER_FAMS), "passenger", "other TEs"))
+    tgt = m[m.group != "other TEs"]
+    pool = m[m.group == "other TEs"].reset_index(drop=True)
+    pl, pk = np.log10(pool.len_bp.to_numpy(float)), np.log10(pool.cpg_density.to_numpy(float))
+    used, sel = np.zeros(len(pool), bool), []
+    for _, r in tgt.sort_values("len_bp", ascending=False).iterrows():
+        dist = ((pl - np.log10(r.len_bp)) / MATCH_LEN_SCALE) ** 2 + ((pk - np.log10(r.cpg_density)) / MATCH_CPG_SCALE) ** 2
+        dist[used] = np.inf
+        j = int(np.argmin(dist))
+        if np.isfinite(dist[j]):
+            used[j] = True
+            sel.append(j)
+    mt = pool.iloc[sel].copy()
+    mt["group"] = "other TEs (matched)"
+    cols = ["chrom", "start", "end", "fam", "kimura80", "cpg_density", "len_bp", "meth_wt", "meth_mut",
+            "delta_mut_wt", "group"]
+    out = pd.concat([tgt, mt])[cols].rename(columns={"meth_wt": "meth_WT", "meth_mut": "meth_dim2",
+                                                     "delta_mut_wt": "delta5mC"})
+    out.to_csv(os.path.join(OUT, "IPO323_groups_5mC_matched.tsv"), sep="\t", index=False, float_format="%.5g")
+    print("matched 5mC set:", out.group.value_counts().to_dict())
 
 
 def group_tests(sel, thr):
