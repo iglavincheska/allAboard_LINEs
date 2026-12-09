@@ -1,0 +1,6 @@
+# RNA_01 / 04 / 06 / 07
+channels: [conda-forge, bioconda]
+dependencies:
+  - r-base=4.3
+  - bioconductor-deseq2
+  - r-ashr

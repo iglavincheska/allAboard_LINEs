@@ -1,0 +1,33 @@
+input_dir: "../input_data"
+# Analysis intermediates.  Separate from figures/source_data, which holds
+# only the per-figure source data that is deposited.  Nothing here is
+# deposited; delete the directory to force a clean rebuild.
+work_dir: "../work"
+figures_dir: "../figures"
+figure_source_dir: "../figure_source_data"
+
+# R for the WWpopulation scripts (Supp Fig 12 and Figure 5a-d).  Leave this
+# null to use envs/r_wwpop.yaml, which is what makes the archive run on a
+# clean machine.  Set it to the absolute path of a system R that has Arial to
+# reproduce the published typography exactly: the conda R falls back to
+# "sans" because Arial is proprietary and no channel ships it.  The numbers
+# and the source-data tables are the same either way.
+# The DESeq2 and regioneR rules do not use this: with named_envs false they
+# take envs/deseq2.yaml and envs/regioner.yaml.
+rscript: null
+
+# environments: false = build envs/<key>.yaml from specification; 
+# true = the named envs below, or replace with environments containing the required packages
+named_envs: false
+conda_envs:
+  py: syri              # python scripts, figures, tables (pandas, scipy, statsmodels, matplotlib, pyBigWig, openpyxl, curveball)
+  seq: macs3            # LINE_01 / 03 / 04 / 05 (BLAST+, HMMER, MAFFT)
+  meme: macs3           # MOTIF_01 / 02 (MEME suite, BLAST+)
+  minimap2: tremolo_test   # CHIP_00a
+  te_merge: tremolo_test   # te_merge_pipeline (snakemake + minimap2)
+  deseq2: null          # RNA_01 / 04 / 06 / 07: system Rscript (DESeq2, ashr installed locally)
+  regioner: null        # INS_01: system Rscript (regioneR, GenomicRanges installed locally)
+
+# Figure 5 / Supp Fig 12 population inputs.
+pop_data: "../input_data/WWpopulation"
+pop_annot: "../input_data/WWpopulation/annotations"

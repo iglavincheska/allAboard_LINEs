@@ -9,13 +9,12 @@ Inputs (run these first):
   local/out/SNP_per_sample_classes.tsv               SNP_01_context.py
   local/out/TE/05.T27_TE_callers.tsv                 TE_01_SV_TE.py (TE calls per sample, after support and
                                                      parent filters)
-  FINAL/PART4/tables/16.ancestor_growth_fits.tsv     growth-model fits of the ancestors, Dec 2023 assay, 18 C,
-                                                     96/112 h artefact readings removed (GROWTH_ARTEFACT_REMOVED)
+  local/out/PHENO/PHENO_ancestor_growth_fits.tsv     PHENO_00_ancestor_growth.py: growth-model fits of the
+                                                     ancestors, Dec 2023 assay, 18 C, 96/112 h artefact readings removed
 
 Growth: per line, the 2023-assay fit of its parent strain (GROWTH_STRAIN). r = growth-rate parameter of the
 selected model, doubling time = ln 2 / r, K = carrying capacity; generations per transfer = log2(K / inoculum),
-total = x N_TRANSFERS. For transformant lines whose isolate is not in the 2023 assay (GROWTH_STRAIN = None) the
-range over all transformants of that strain and genotype in the assay is given instead (growth_source column).
+total = x N_TRANSFERS.
 
 TE counts (gains, INS/DUP; losses = DEL kept in separate columns):
   TE_pbsv         pbsv INS called as TE (pbsv + TrEMOLO and pbsv only)
@@ -34,7 +33,7 @@ import pandas as pd
 import lib5mc as L
 
 PB = f"{L.WP2}/data/09_PacBio/FINAL"
-GROWTH = f"{L.WP2}/FINAL/PART4/tables/16.ancestor_growth_fits.tsv"
+GROWTH = os.path.join(L.LOCAL_OUT, "PHENO", "PHENO_ancestor_growth_fits.tsv")   # PHENO_00
 OUT = os.path.join(L.LOCAL_OUT, "EV_lines_table.tsv")
 N_TRANSFERS = 25   # serial transfers (T27 also counts the glycerol-stock and pre-culture cycles, which had a different inoculum)
 GROWTH_TEMP = 18

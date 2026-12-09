@@ -1,0 +1,28 @@
+# fig_inserted_SuppFig12 and the Figure 5 a-d panels: the R stack the
+# WWpopulation scripts load.  Collected from the library(), require() and
+# pkg:: calls in WWpop_common.R, SuppFig12.R and Figure5_WWpopulation.R.
+#
+# writexl is loaded through requireNamespace(), so without it the source-data
+# workbook is silently not written -- it is a real dependency, not optional.
+#
+# Typography: the scripts use Arial when systemfonts reports it and fall back
+# to "sans" otherwise.  Arial is proprietary and no conda channel ships it, so
+# figures built in this environment are set in the fallback face.  The data and
+# the source-data tables are unaffected.  To reproduce the published
+# typography, point `rscript` in config.yaml at a system R that has Arial.
+channels: [conda-forge, bioconda]
+dependencies:
+  - r-base=4.3
+  - r-tidyverse
+  - r-patchwork
+  - r-ggrepel
+  - r-ggh4x
+  - r-gggenes
+  - r-circlize
+  - r-svglite
+  - r-writexl
+  - r-systemfonts
+  - bioconductor-genomicranges
+  - bioconductor-rtracklayer
+  - bioconductor-regioner
+  - bioconductor-complexheatmap

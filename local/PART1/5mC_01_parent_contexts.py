@@ -14,7 +14,7 @@ Outputs (local/out):
   5mC_parent_context_summary.tsv       per strain x context (+ overall): n, means, delta mean + bootstrap CI, median, Wilcoxon p;
                                        effect sizes: cohen_dz, rank_biserial (Wilcoxon r), and a block-bootstrap CI
                                        (100 kb genomic blocks, delta_blockci_lo/hi, n_blocks) that allows for spatial
-                                       autocorrelation -- report this CI rather than the per-feature one
+                                       autocorrelation
   5mC_parent_genomewide_perCpG.tsv     per strain x genotype: mean / median CpG methylation over all nuclear CpG sites,
                                        % CpGs > 50%  (genome-wide level, per CpG); te_mean_meth / te_n_cpg = the
                                        same over CpGs inside TE loci (BED minus CDS, merged)

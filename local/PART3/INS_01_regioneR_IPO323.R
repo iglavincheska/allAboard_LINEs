@@ -24,7 +24,8 @@
 #             INS_sites.tsv            per insertion: chrom, pos, inserted family, TE / gene / intergenic, TE class,
 #                                      family and Kimura at the site, in H3K4me2 / H3K9me3 / H3K27me3 peaks
 #             INS_permtests.tsv        universe, test, observed, permuted mean / sd / 2.5 % / 97.5 %, z, P,
-#                                      alternative, n_perm, test_type, P_BH (BH within universe x test type)
+#                                      alternative, n_perm, test_type, P_BH (BH within universe x test type:
+#                                      feature / mark / chromosome / TE class / Kimura)
 #             INS_permuted.tsv.gz      every permuted value (universe, test, iteration, value) for the histograms
 #             INS_chromosomes.tsv      per chromosome: observed, expected genome / TE (mean, 2.5-97.5 %), P
 #             INS_TE_classes.tsv       per TE class: observed, expected (TE universe), P
@@ -180,9 +181,19 @@ run <- function(universe, ev, mask) {
 r_g <- run("genome", ev_genome, NULL)
 r_t <- run("TE", ev_te, non_te)
 res <- rbind(r_g$res, r_t$res)
-# BH within each universe x test type (features incl. accessory / Kimura, chromosomes, TE classes)
-res$test_type <- ifelse(grepl("^chrom_", res$test), "chromosome", ifelse(grepl("^class_", res$test), "TE class",
-                                                                         "feature"))
+# BH within each universe x test type. One family per question, so that the correction matches the panel the tests
+# are shown in and adding a test to one panel cannot move the P values of another:
+#   feature     TE / gene / intergenic / accessory  (Fig 3a, Supp Fig 9b-f; where the insertions land)
+#   mark        H3K4me2 / H3K9me3 / H3K27me3        (Fig 3b, Supp Fig 9g-i)
+#   chromosome  per chromosome                      (Supp Fig 9a)
+#   TE class    TE class at the site                (Supp Fig 9j)
+#   Kimura      mean Kimura distance at the site    (Supp Fig 9l)
+# accessory stays with the features: alone it would be a one-test family, where BH leaves the raw P unchanged.
+MARK_TESTS <- c("H3K4me2", "H3K9me3", "H3K27me3")
+res$test_type <- ifelse(grepl("^chrom_", res$test), "chromosome",
+                 ifelse(grepl("^class_", res$test), "TE class",
+                 ifelse(res$test %in% MARK_TESTS, "mark",
+                 ifelse(grepl("kimura", res$test, ignore.case = TRUE), "Kimura", "feature"))))
 res$P_BH <- ave(res$P, res$universe, res$test_type, FUN = function(p) p.adjust(p, "BH"))
 write.table(res, file.path(out_dir, "INS_permtests.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
 gz <- gzfile(file.path(out_dir, "INS_permuted.tsv.gz"), "w")

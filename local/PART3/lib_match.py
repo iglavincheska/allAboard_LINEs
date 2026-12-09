@@ -1,4 +1,5 @@
-"""Matching rule of the matched other-TE set (drawn once, by CHIP_00c_matched_otherTEs.py): one other-TE copy per passenger copy, without replacement, from the same core / accessory compartment,
+"""Matching rule of the matched other-TE set (CHIP_00c_matched_otherTEs.py: one main set, plus MATCH_DRAWS
+replicate sets for the pooled confidence intervals): one other-TE copy per passenger copy, without replacement, from the same core / accessory compartment,
 of similar length and with a similar TE content of its flanks (fraction of TE bp in FLANK_FROM-FLANK_TO bp on both
 sides; nested / TE-embedded copies are then matched by TE-embedded copies). Tolerances are widened step by step
 (STEPS) when no candidate is left."""
@@ -45,6 +46,7 @@ def match_pairs(cases, pool, seed=MATCH_SEED):
     free = np.ones(len(pool), bool)
     n_step = [0] * len(STEPS)
     n_unmatched = 0
+    n_eligible = []                     # candidates available at the step used, per case: how constrained the draw was
     achieved = []                       # (length ratio, |dTE|) actually achieved, for the matching diagnostics
     for i in rng.permutation(cases.index.to_numpy()):
         r = cases.loc[i]
@@ -54,6 +56,7 @@ def match_pairs(cases, pool, seed=MATCH_SEED):
             if np.isfinite(r.flank_te):
                 ok &= np.abs(pf - r.flank_te) <= dte
             if ok.any():
+                n_eligible.append(int(ok.sum()))
                 j = rng.choice(np.flatnonzero(ok))
                 free[j] = False
                 used.add(idx[j])
@@ -70,6 +73,11 @@ def match_pairs(cases, pool, seed=MATCH_SEED):
         f"step {k + 1} (len {lo}-{hi}, |dTE| <= {dte}) {n}" + (f" ({100 * n / tot:.0f}%)" if tot else "")
         for k, (((lo, hi), dte), n) in enumerate(zip(STEPS, n_step)))
           + f"; unmatched {n_unmatched}")
+    if n_eligible:
+        e = np.array(n_eligible)
+        print(f"    eligible candidates per case: median {np.median(e):.0f}, min {e.min()}, max {e.max()}, "
+              f"{100 * np.mean(e == 1):.0f} % with a single candidate "
+              f"(the draw is only reproducible-by-seed where this is > 1)")
     if achieved:
         a = np.array(achieved, float)
         with np.errstate(invalid="ignore"):

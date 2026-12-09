@@ -1,0 +1,6 @@
+# INS_01 permutation tests
+channels: [conda-forge, bioconda]
+dependencies:
+  - r-base=4.3
+  - bioconductor-regioner
+  - bioconductor-genomicranges

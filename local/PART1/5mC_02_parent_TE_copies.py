@@ -8,7 +8,7 @@ Feeds Supplementary Fig. 1b (variance partition) and 1c (family heatmap), inputs
   (Dim2-dependent gain); delta_mut_wt = mutant - WT (= delta in IPO323/3D7, -delta in IR0126B/IR0148B).
   The variance partition uses delta (Dim2 direction).
   Variance partition (Fig. 1b): LMM (REML)  delta ~ isolate + class  + (1 | family) + (1 | family:isolate);
-  shares = isolate, order, class | order, family | class, family x isolate, residual (Nakagawa & Schielzeth);
+  shares = isolate, order, class | order, family | class, family x isolate, residual;
   95% CI from N_BOOT_VC bootstraps over families. ZYMTRI_2023 families are shared across isolates; 
   families with < MIN_COPIES_VC copies dropped; classes with
   < MIN_FAM_PER_CLASS families pooled into <order>/other.

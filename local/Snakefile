@@ -1,0 +1,986 @@
+"""Local analysis and numbered figures/tables from curated input/."""
+import csv
+import glob
+import os
+import runpy
+import shlex
+import sys
+from pathlib import Path
+
+import yaml
+from snakemake.settings.types import DeploymentMethod
+
+configfile: "config.yaml"
+
+if DeploymentMethod.CONDA not in workflow.deployment_settings.deployment_method:
+    raise ValueError("This workflow requires conda environments. Run snakemake with --use-conda.")
+
+REPO = Path(workflow.basedir)               # allAboard_LINEs/local
+def path_config(key):
+    p = Path(config[key]).expanduser()
+    return os.path.abspath(p if p.is_absolute() else REPO / p)
+
+
+INPUT_DIR = path_config("input_dir")
+WP2 = str(REPO / ".snakemake" / "staged_input")
+# Everything the analysis generates: CHIP/, LINEs/, RNA/, PHENO/, TE/, MOTIF/,
+# GENE/, INS/, te_merge/, figure_inputs/ and a handful of top-level tables.
+# This used to point at figures/source_data, which mixed the intermediates in
+# with the per-figure source data that is actually deposited.  They are
+# separate now: nothing under work/ is deposited, and the figure scripts take
+# this path from the LOCAL_OUT environment variable, never deriving their own
+# source_data location from it.
+OUT = path_config("work_dir")
+FIG = path_config("figures_dir")
+FIGURE_SOURCE = path_config("figure_source_dir")
+PB = f"{WP2}/data/09_PacBio/FINAL"
+PARTS = [REPO / f"PART{i}" for i in range(1, 6)]
+PYTHONPATH = os.pathsep.join(map(str, PARTS))
+ENV = ("export WP2_ROOT=" + shlex.quote(WP2) + " LOCAL_OUT=" + shlex.quote(OUT)
+       + " TREMOLO_DIR=" + shlex.quote(f"{WP2}/TrEMOLO")
+       + " FIGURE_INPUTS_ROOT=" + shlex.quote(f"{OUT}/figure_inputs")
+       + " JASPAR_CLASSES=" + shlex.quote(f"{WP2}/FINAL/local/out/MOTIF/JASPAR2024_fungi_classes.tsv")
+       + " PYTHONPATH=" + shlex.quote(PYTHONPATH) + " MOTIF_CONDA_RUN=''; ")
+
+INPUT_MANIFEST = REPO / "input_manifest.txt"
+with INPUT_MANIFEST.open() as fh:
+    MANIFEST_PATHS = [Path(line.strip()) for line in fh if line.strip() and not line.startswith("#")]
+if any(p.is_absolute() or ".." in p.parts or len(p.parts) < 2
+       or p.parts[0] not in {"PART1", "PART2", "PART3", "PART4", "PART5"} for p in MANIFEST_PATHS):
+    raise ValueError(f"Invalid part-relative path in {INPUT_MANIFEST}")
+VIEW_PATHS = [Path(*p.parts[1:]) for p in MANIFEST_PATHS]
+if len(set(VIEW_PATHS)) != len(VIEW_PATHS):
+    raise ValueError(f"Duplicate input paths across parts in {INPUT_MANIFEST}")
+RAW_INPUTS = [str(Path(INPUT_DIR) / p) for p in MANIFEST_PATHS]
+STAGED_INPUTS = [str(Path(WP2) / p) for p in VIEW_PATHS]
+RAW_BY_PART = {part: [src for p, src in zip(MANIFEST_PATHS, RAW_INPUTS) if p.parts[0] == part]
+               for part in ("PART1", "PART2", "PART3", "PART4", "PART5")}
+STAGED_BY_PART = {part: [src for p, src in zip(MANIFEST_PATHS, STAGED_INPUTS) if p.parts[0] == part]
+                  for part in ("PART1", "PART2", "PART3", "PART4", "PART5")}
+HELPERS = sorted(str(p) for part in PARTS for p in part.glob("lib*.py"))
+IMPORTS = [str(REPO / p) for p in ("PART2/LINE_04_fam1058_strain_alignment.py",
+                                    "PART2/RNA_03_TPM_IPO323.py", "PART4/GENE_01_matched_effects.py")]
+SCRIPT_PATHS = {p.name: str(p) for part in PARTS for p in part.iterdir()
+                if p.suffix in (".py", ".R", ".sh") and p.is_file()}
+PREP = runpy.run_path(str(REPO / "prepare_figure_inputs.py"))
+PREP_COPIES = [f"{OUT}/figure_inputs/{name}" for name in PREP["FILES"]]
+PREP_MAP = [f"{OUT}/{name}" for name in PREP["READ_MAPPABILITY"]]
+
+
+for part in ("PART1", "PART2", "PART3", "PART4", "PART5"):
+    rule:
+        name: f"stage_inputs_{part}"
+        input:
+            manifest=str(INPUT_MANIFEST),
+            files=RAW_BY_PART[part]
+        output:
+            STAGED_BY_PART[part]
+        run:
+            for source, target in zip(input.files, output):
+                target = Path(target)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_symlink():
+                    if target.resolve() != Path(source).resolve():
+                        raise ValueError(f"Unexpected staged input link: {target}")
+                elif target.exists():
+                    raise ValueError(f"Refusing to replace existing staged input: {target}")
+                else:
+                    target.symlink_to(os.path.relpath(source, target.parent))
+
+
+def env(key):
+    """conda env of a rule: one of your installed envs (named_envs: true; config conda_envs, None = no conda, e.g.
+    the system R) or the reproducible env file envs/<key>.yaml (named_envs: false, for the code release)."""
+    if config.get("named_envs", False):
+        return config["conda_envs"].get(key)
+    return f"envs/{key}.yaml"
+
+
+rule prepare_figure_inputs:
+    input:
+        script=str(REPO / "prepare_figure_inputs.py"),
+        files=[f"{WP2}/{name}" for name in PREP["FILES"]],
+        mappability=[f"{WP2}/FINAL/local/out/{name}" for name in PREP["READ_MAPPABILITY"]]
+    output: PREP_COPIES + PREP_MAP
+    conda: env("py")
+    shell: ENV + "python {input.script:q}"
+
+
+def S(part, name):
+    """Conservatively track curated raw inputs and shared analysis code."""
+    inputs = [p for i in range(1, int(part[-1]) + 1) for p in STAGED_BY_PART[f"PART{i}"]]
+    return [str(REPO / part / name), str(INPUT_MANIFEST), *inputs, *HELPERS, *IMPORTS]
+
+
+def py(name, args=""):
+    return ENV + f"python {shlex.quote(SCRIPT_PATHS[name])} {args}"
+
+
+def wwpop_rscript():
+    """R for the WWpopulation scripts: the configured system R when one is
+    set, otherwise the Rscript of the rule's own conda environment.
+
+    envs/r_wwpop.yaml specifies the stack, so the rule runs on a clean
+    machine.  A system R stays permitted because the published figures are
+    set in Arial, which is proprietary and absent from every conda channel:
+    with the environment's R the figures fall back to "sans".  The numbers,
+    and so the source-data tables, are identical either way."""
+    r = config.get("rscript")
+    return r if r and Path(r).is_absolute() else "Rscript"
+
+
+def rs(name, key):
+    """Use the rule's conda R, or the explicitly configured system R for unwrapped rules."""
+    if env(key) is None:
+        rscript = config.get("rscript")
+        if not rscript or not Path(rscript).is_absolute():
+            raise ValueError("Set rscript in config.yaml to the absolute path of the system Rscript.")
+    else:
+        rscript = "Rscript"
+    return ENV + f"{shlex.quote(rscript)} {shlex.quote(SCRIPT_PATHS[name])}"
+
+
+# =====================================================================================================================
+# PART1 — TE calls, SNPs, evolved lines, parent 5mC
+# =====================================================================================================================
+TEM = REPO / "PART1" / "te_merge_pipeline"
+with open(TEM / "config" / "config.yaml") as fh:
+    TEM_CFG = yaml.safe_load(fh)
+with open(TEM / TEM_CFG["sample_sheet"]) as fh:
+    TEM_SAMPLES = list(csv.DictReader(fh, delimiter="\t"))
+TEM_OUT = f"{OUT}/te_merge"
+TE_MERGE_OUT = ([f"{TEM_OUT}/{r['sample']}/merged_te.{k}.tsv" for r in TEM_SAMPLES if r["role"] == "evolved"
+                 for k in ("both", "vcf_only", "tremolo_only")]
+                + [f"{TEM_OUT}/{r['sample']}/{f}" for r in TEM_SAMPLES if r["role"] == "parent"
+                   for f in ("vcf_te.bed", "tremolo_te.bed")]
+                + [f"{TEM_OUT}/{r['sample']}/tremolo_te.bed" for r in TEM_SAMPLES if r["role"] == "evolved"]
+                + [f"{TEM_OUT}/joint/{st}/joint_te.bed" for st in TEM_CFG["joint_vcfs"]])
+TREMOLO = [f"{WP2}/TrEMOLO/{Path(r['tremolo_dir']).name}/{name}"
+           for r in TEM_SAMPLES for name in ("TE_INFOS.bed", "LIST_HEADER_DB_TE.csv")]
+
+
+rule te_merge:
+    """PART1/te_merge_pipeline (its own Snakefile and config, unchanged), as step 1 of run_TE.sh"""
+    input:
+        tremolo=TREMOLO, raw=STAGED_BY_PART["PART1"], manifest=str(INPUT_MANIFEST), snakefile=str(TEM / "workflow" / "Snakefile"),
+        cfg=str(TEM / "config" / "config.yaml"), samples=str(TEM / "config" / "samples.tsv"),
+        scripts=[str(p) for p in (TEM / "scripts").glob("*.py")]
+    output: TE_MERGE_OUT
+    threads: 4
+    conda: env("te_merge")
+    shell: ENV + "cd {TEM:q} && snakemake -s workflow/Snakefile --configfile config/config.yaml -j {threads} --rerun-incomplete {output:q}"
+
+rule TE_00:
+    input: TE_MERGE_OUT, S("PART1", "TE_00_inputs.py"), f"{PB}/pacbio_samples.tsv", f"{PB}/final_snps_all.tsv"
+    output:
+        [f"{OUT}/TE/03.T27_18C_{x}.tsv" for x in ("TE_calls", "novel_SVs", "novel_SVs_SC", "summary",
+                                                         "novel_BND", "low_support_removed", "joint_only_carriers")]
+    conda: env("py")
+    shell: py("TE_00_inputs.py")
+
+rule TE_01:
+    input: rules.TE_00.output, S("PART1", "TE_01_SV_TE.py")
+    output:
+        [f"{OUT}/TE/05.T27_{x}.tsv" for x in ("TE_callers", "TE_calls_IPO323_WT", "TE_unique_IPO323_WT",
+                                                     "TE_freq", "TE_pop_vs_SC_calls", "TE_pop_SC_shared",
+                                                     "novel_SVs_TE")]
+    conda: env("py")
+    shell: py("TE_01_SV_TE.py")
+
+rule SNP_01:
+    input: S("PART1", "SNP_01_context.py"), f"{PB}/final_snps_all.tsv", f"{PB}/pacbio_samples.tsv"
+    output:
+        [f"{OUT}/SNP_{x}.tsv" for x in ("annotated", "per_sample_classes", "context_per_sample",
+                                            "trinuc_per_sample", "TE_per_sample", "expected_context")]
+    conda: env("py")
+    shell: py("SNP_01_context.py")
+
+rule EV_01:
+    input: S("PART1", "EV_01_postevol_5mC.py"), f"{PB}/pacbio_samples.tsv"
+    output: f"{OUT}/EV_5mC_per_sample.tsv"
+    conda: env("py")
+    shell: py("EV_01_postevol_5mC.py")
+
+rule PHENO_00:
+    input: S("PART1", "PHENO_00_ancestor_growth.py")
+    output: f"{OUT}/PHENO/PHENO_ancestor_growth_fits.tsv", f"{OUT}/PHENO/PHENO_ancestor_growth_wells.tsv"
+    conda: env("py")
+    shell: py("PHENO_00_ancestor_growth.py")
+
+rule EV_02:
+    input:
+        S("PART1", "EV_02_lines_table.py"), rules.EV_01.output, rules.SNP_01.output, rules.TE_01.output,
+           rules.PHENO_00.output
+    output: f"{OUT}/EV_lines_table.tsv"
+    conda: env("py")
+    shell: py("EV_02_lines_table.py")
+
+rule mC_01:
+    input: S("PART1", "5mC_01_parent_contexts.py")
+    output:
+        [f"{OUT}/5mC_parent_{x}" for x in ("context_per_feature.tsv.gz", "context_summary.tsv",
+                                               "genomewide_perCpG.tsv", "genomewide_test.tsv")]
+    conda: env("py")
+    shell: py("5mC_01_parent_contexts.py")
+
+rule mC_02:
+    input: S("PART1", "5mC_02_parent_TE_copies.py")
+    output: [f"{OUT}/5mC_parent_TE_{x}.tsv" for x in ("per_copy", "variance_partition", "variance_permutation")]
+    conda: env("py")
+    shell: py("5mC_02_parent_TE_copies.py")
+
+rule mC_03:
+    input: S("PART1", "5mC_03_parent_summary_tables.py"), rules.mC_01.output, rules.mC_02.output
+    output: f"{OUT}/5mC_parent_TE_copy_summary.tsv", f"{OUT}/5mC_parent_context_share.tsv"
+    conda: env("py")
+    shell: py("5mC_03_parent_summary_tables.py")
+
+rule part1:
+    input: rules.EV_02.output, rules.mC_03.output, rules.TE_01.output, rules.SNP_01.output
+
+
+# =====================================================================================================================
+# PART2 — LINE insertions, fam_1058, mappability, parent RNA-seq
+# =====================================================================================================================
+LINE01 = [f"{OUT}/LINEs/05.LINEs.1_{x}" for x in (
+    "group_consensus.fa", "insertion_groups.tsv", "sequence_groups.tsv", "identity_matrix.tsv",
+    "3prime_fam1058_representative.fa", "engine_structure.tsv", "3prime_vs_fam1058_hsps.tsv",
+    "longest_ORF_per_insertion.tsv", "representative_parent_loci.tsv", "representative_parent_matches.tsv",
+    "3prime_control_genome_hits.tsv", "group_replicate_activity.tsv", "UPGMA.nwk",
+    "group_consensus_vs_library.tsv", "oriented.fa", "pairs.tsv")]
+
+rule LINE_00:
+    input: S("PART2", "LINE_00_insertion_fasta.py"), rules.TE_01.output
+    output: f"{OUT}/LINEs/fasta/LINE00_IPO323_WT_TE_unique.fa", f"{OUT}/LINEs/fasta/LINE00_IPO323_WT_TE_calls.fa"
+    conda: env("py")
+    shell: py("LINE_00_insertion_fasta.py")
+
+rule LINE_01:
+    input: S("PART2", "LINE_01_insertions.py"), rules.LINE_00.output, rules.TE_01.output
+    output: LINE01
+    conda: env("seq")
+    shell: py("LINE_01_insertions.py")
+
+rule LINE_02:
+    input: S("PART2", "LINE_02_group_table.py"), LINE01
+    output: f"{OUT}/LINEs/LINE_group_table.tsv"
+    conda: env("py")
+    shell: py("LINE_02_group_table.py")
+
+rule LINE_03:
+    input: S("PART2", "LINE_03_fam1058_engines_parents.py"), LINE01
+    output: f"{OUT}/TE/fam1058_parents/fam1058_engines_copies.tsv", f"{OUT}/TE/fam1058_parents/fam1058_engines_per_genome.tsv"
+    conda: env("seq")
+    shell: py("LINE_03_fam1058_engines_parents.py")
+
+rule LINE_04:
+    input: S("PART2", "LINE_04_fam1058_strain_alignment.py"), LINE01, rules.LINE_03.output
+    output:
+        [f"{OUT}/LINEs/fam1058_strains/fam1058_strains_{x}.tsv" for x in ("copies", "indels", "mutations",
+                                                                              "orfs", "reference")]
+    conda: env("seq")
+    shell: py("LINE_04_fam1058_strain_alignment.py")
+
+rule LINE_06:
+    input:
+        S("PART2", "LINE_06_group_msa.py"), LINE01
+    output:
+        f"{OUT}/LINEs/05.LINEs.6_msa.fa", f"{OUT}/LINEs/05.LINEs.6_msa_pdistance.tsv",
+        f"{OUT}/LINEs/05.LINEs.6_msa_groups.tsv"
+    conda: env("seq")
+    shell: py("LINE_06_group_msa.py")
+
+rule LINE_07:
+    input:
+        S("PART2", "LINE_07_group_robustness.py"), LINE01, rules.LINE_06.output
+    output:
+        f"{OUT}/LINEs/05.LINEs.7_group_robustness.tsv", f"{OUT}/LINEs/05.LINEs.7_cut_sensitivity.tsv"
+    conda: env("py")
+    shell: py("LINE_07_group_robustness.py")
+
+MAP_GENOMES = ["IPO323_WT_parent", "IPO323_WT_18C_R3_SC2"]
+
+rule MAP_01:
+    input: S("PART2", "MAP_01_kmer_mappability.py")
+    output: f"{OUT}/CHIP/kmer_mappability_{{g}}_k150.tsv", f"{OUT}/CHIP/features_{{g}}.bed"
+    wildcard_constraints: g="|".join(MAP_GENOMES)
+    conda: env("py")
+    shell: py("MAP_01_kmer_mappability.py", "{wildcards.g}")
+
+rule RNA_01:
+    input: S("PART2", "RNA_01_deseq2_IPO323.R")
+    output: f"{OUT}/RNA/deseq2_IPO323_dim2_vs_WT_parent.tsv"
+    conda: env("deseq2")
+    shell: rs("RNA_01_deseq2_IPO323.R", "deseq2")
+
+RNA02 = [f"{OUT}/RNA/IPO323_{x}.tsv" for x in (
+    "TE_copies_expression", "groups_log2FC_5mC", "groups_tests", "groups_5mC_matched", "expressed_copies_per_family",
+    "expressed_copies_overlap")]
+RNA02_PROFILES = [f"{OUT}/RNA/IPO323_1058_profile_{x}_fullORF.tsv" for x in ("bins", "regions")]
+
+rule RNA_02:
+    input: S("PART2", "RNA_02_TE_expression_IPO323.py"), rules.RNA_01.output, rules.mC_02.output, LINE01
+    output: RNA02
+    conda: env("py")
+    shell: py("RNA_02_TE_expression_IPO323.py", "--copies-only")
+
+RNA03 = [f"{OUT}/RNA/IPO323_{x}.tsv" for x in ("TPM_features", "passenger_methylation_split", "passenger_split_summary",
+                                               "expressed_copies_TPM_5mC", "copy_mappability")]
+
+rule RNA_03:
+    input: S("PART2", "RNA_03_TPM_IPO323.py"), rules.RNA_01.output, RNA02
+    output: RNA03
+    conda: env("py")
+    shell: py("RNA_03_TPM_IPO323.py")
+
+rule RNA_04:
+    input: S("PART2", "RNA_04_QC_PCA_IPO323.R")
+    output: f"{OUT}/RNA/IPO323_QC_PCA.tsv", f"{OUT}/RNA/IPO323_QC_TE_fraction.tsv"
+    conda: env("deseq2")
+    shell: rs("RNA_04_QC_PCA_IPO323.R", "deseq2")
+
+rule RNA_07:
+    input: S("PART2", "RNA_07_deseq2_TEcount_family_IPO323.R")
+    output: f"{OUT}/RNA/deseq2_IPO323_dim2_vs_WT_parent_TEcount.tsv"
+    conda: env("deseq2")
+    shell: rs("RNA_07_deseq2_TEcount_family_IPO323.R", "deseq2")
+
+rule RNA_05:
+    input: S("PART2", "RNA_05_TEcount_TPM_IPO323.py"), RNA03, rules.RNA_07.output
+    output: f"{OUT}/RNA/IPO323_TEcount_TPM.tsv"
+    conda: env("py")
+    shell: py("RNA_05_TEcount_TPM_IPO323.py")
+
+rule LINE_05:
+    input: S("PART2", "LINE_05_fam1058_expressed_alignment.py"), RNA02, rules.LINE_04.output, rules.LINE_03.output
+    output:
+        [f"{OUT}/LINEs/fam1058_expressed/fam1058_expressed_{x}.tsv" for x in ("copies", "indels", "mutations",
+                                                                                  "orfs", "reference")]
+    conda: env("seq")
+    shell: py("LINE_05_fam1058_expressed_alignment.py")
+
+rule RNA_02_profiles:
+    input: S("PART2", "RNA_02_TE_expression_IPO323.py"), RNA02, rules.LINE_05.output, LINE01
+    output: RNA02_PROFILES
+    conda: env("py")
+    shell: py("RNA_02_TE_expression_IPO323.py", "--profile-only")
+
+rule part2:
+    input:
+        rules.LINE_02.output, rules.LINE_05.output, rules.LINE_07.output, RNA02_PROFILES, RNA03,
+           rules.RNA_04.output, rules.RNA_05.output, rules.RNA_07.output, expand(rules.MAP_01.output, g=MAP_GENOMES)
+
+
+# =====================================================================================================================
+# PART3 — chromatin of the passengers and the new insertions
+# =====================================================================================================================
+PAFS = [f"{OUT}/CHIP/IPO323_WT_parent_to_{k}.paf" for k in ("SC2", "dim2_parent", "dim2_SC1")]
+READ_MAP = [f"{OUT}/CHIP/read_mappability_2wtParent_IPO323_WT_parent.tsv",       # Euler (CHIP_00b): external
+            f"{OUT}/CHIP/read_mappability_2own_IPO323_WT_18C_R3_SC2.tsv"]
+KMER = lambda g: f"{OUT}/CHIP/kmer_mappability_{g}_k150.tsv"                    # noqa: E731
+
+rule CHIP_00a:
+    input: S("PART3", "CHIP_00a_paf.sh")
+    output: PAFS
+    threads: 4
+    conda: env("minimap2")
+    shell: ENV + f"bash {shlex.quote(SCRIPT_PATHS['CHIP_00a_paf.sh'])}"
+
+rule CHIP_00c:
+    input: S("PART3", "CHIP_00c_matched_otherTEs.py"), PAFS, RNA02, rules.TE_01.output, KMER("IPO323_WT_parent")
+    output: f"{OUT}/CHIP/IPO323_matched_otherTEs.tsv"
+    conda: env("py")
+    shell: py("CHIP_00c_matched_otherTEs.py")
+
+rule CHIP_00d:
+    input: S("PART3", "CHIP_00d_lift_copies.py"), PAFS, RNA02, rules.CHIP_00c.output
+    output: f"{OUT}/CHIP/IPO323_lifted_copies.tsv"
+    conda: env("py")
+    shell: py("CHIP_00d_lift_copies.py")
+
+rule CHIP_01:
+    input: S("PART3", "CHIP_01_genome_norm.py")
+    output: f"{OUT}/CHIP/IPO323_genome_norm.tsv"
+    conda: env("py")
+    shell: py("CHIP_01_genome_norm.py")
+
+INS = [f"{OUT}/INS/INS_{x}" for x in ("permtests.tsv", "sites.tsv", "TE_classes.tsv", "TE_families.tsv",
+                                      "chromosomes.tsv", "kimura.tsv", "features.tsv", "permuted.tsv.gz")]
+
+rule INS_01:
+    input: S("PART3", "INS_01_regioneR_IPO323.R"), rules.TE_01.output
+    output: INS
+    conda: env("regioner")
+    shell: rs("INS_01_regioneR_IPO323.R", "regioner")
+
+rule CHIP_03:
+    input: S("PART3", "CHIP_03_sc2_features.py"), rules.CHIP_00d.output, PAFS, RNA02, KMER("IPO323_WT_18C_R3_SC2")
+    output: f"{OUT}/CHIP/IPO323_SC2_mappability_per_feature.tsv"
+    conda: env("py")
+    shell: py("CHIP_03_sc2_features.py")
+
+rule CHIP_03_corr:
+    input: S("PART3", "CHIP_03_postevol_corr.py")
+    output: f"{OUT}/CHIP/IPO323_postevol_corr.tsv"
+    conda: env("py")
+    shell: py("CHIP_03_postevol_corr.py")
+
+rule CHIP_06:
+    input:
+        S("PART3", "CHIP_06_lines_chromatin.py"), rules.CHIP_00c.output, rules.CHIP_00d.output,
+           rules.CHIP_01.output, rules.CHIP_03.output, KMER("IPO323_WT_parent"), READ_MAP
+    output: f"{OUT}/CHIP/IPO323_lines_body_per_copy.tsv", f"{OUT}/CHIP/IPO323_lines_profiles.tsv"
+    conda: env("py")
+    shell: py("CHIP_06_lines_chromatin.py")
+
+rule CHIP_10:
+    input:
+        S("PART3", "CHIP_10_body_tests.py"), rules.CHIP_06.output, rules.CHIP_03.output,
+        rules.CHIP_00c.output, RNA02, KMER("IPO323_WT_parent"), READ_MAP
+    output:
+        [f"{OUT}/CHIP/IPO323_{x}.tsv" for x in (
+        "lines_mappability_per_copy", "lines_mappability_groups", "lines_body_groups", "lines_body_vs_matched",
+        "lines_group_pairwise", "parents_body_groups", "parents_body_vs_matched", "parents_group_pairwise",
+        "parents_body_paired", "lines_parents_body_paired", "lines_body_ancova", "lines_body_interaction")]
+    conda: env("py")
+    shell: py("CHIP_10_body_tests.py")
+
+rule CHIP_12:
+    input: S("PART3", "CHIP_12_body_peaks.py"), rules.CHIP_06.output
+    output:
+        [f"{OUT}/CHIP/IPO323_lines_body_{name}{suffix}.tsv"
+         for suffix in ("", "_allreads")
+         for name in ("peaks_per_copy", "peaks_groups", "peaks_pairwise", "marked", "marked_pairwise", "peak_change")]
+    conda: env("py")
+    shell: py("CHIP_12_body_peaks.py")
+
+rule CHIP_04:
+    input:
+        S("PART3", "CHIP_04_flanks.py"), rules.CHIP_06.output, rules.CHIP_00c.output, rules.CHIP_01.output,
+           rules.CHIP_03.output, PAFS, KMER("IPO323_WT_parent")
+    output:
+        [f"{OUT}/CHIP/IPO323_flank_{x}.tsv" for x in ("sites", "windows", "windows_gmean", "peak_change",
+                                                          "interaction", "ancova", "robust", "slopes",
+                                                          "genome_means")] +
+        [f"{OUT}/CHIP/IPO323_body_{x}.tsv" for x in ("ancova", "interaction")]
+    conda: env("py")
+    shell: py("CHIP_04_flanks.py")
+
+rule part3:
+    input: rules.CHIP_04.output, rules.CHIP_10.output, rules.CHIP_12.output, INS
+
+
+# =====================================================================================================================
+# PART4 — genes next to insertions / SNPs, motifs, phenotypes
+# =====================================================================================================================
+GENE01 = [f"{OUT}/GENE/GENE_{x}" for x in (
+    "SC2_insertion_sites.tsv", "novel_SVs_RNA_lines.tsv", "all_genes.tsv", "targets.tsv", "matched_fixed.tsv",
+    "resampling_null.tsv.gz", "tests.tsv", "test_consistency.tsv", "site_permutation_null.tsv.gz",
+    "chromosome_log2FC.tsv", "balance.tsv", "insertion_targets_all.tsv", "insertion_targets_summary.tsv")]
+GENE02 = [f"{OUT}/GENE/GENE_{x}.tsv" for x in ("insertion_gene_table", "insertion_sites_table",
+                                               "TE_calls_per_sample", "SNPs_per_sample")]
+
+rule RNA_06:
+    input: S("PART4", "RNA_06_deseq2_postevol_IPO323.R")
+    output: f"{OUT}/RNA/deseq2_IPO323_postevol_WT.tsv", f"{OUT}/RNA/deseq2_IPO323_postevol_dim2.tsv"
+    conda: env("deseq2")
+    shell: rs("RNA_06_deseq2_postevol_IPO323.R", "deseq2")
+
+rule CHIP_11:
+    input:
+        S("PART4", "CHIP_11_genes_near_insertions.py"), rules.CHIP_00c.output, rules.CHIP_01.output, PAFS,
+           rules.TE_01.output, expand(rules.MAP_01.output, g=MAP_GENOMES)
+    output: f"{OUT}/CHIP/IPO323_genes_near_insertions.tsv", f"{OUT}/CHIP/IPO323_genes_near_insertions_tests.tsv"
+    conda: env("py")
+    shell: py("CHIP_11_genes_near_insertions.py")
+
+rule GENE_01:
+    input:
+        S("PART4", "GENE_01_matched_effects.py"), rules.RNA_06.output, rules.RNA_01.output, RNA03,
+           rules.SNP_01.output, rules.TE_00.output, rules.TE_01.output, PAFS, rules.CHIP_11.output
+    output: GENE01
+    conda: env("py")
+    shell: py("GENE_01_matched_effects.py")
+
+rule GENE_02:
+    input: S("PART4", "GENE_02_insertion_gene_table.py"), GENE01, rules.TE_01.output, rules.SNP_01.output
+    output: GENE02
+    conda: env("py")
+    shell: py("GENE_02_insertion_gene_table.py")
+
+rule MOTIF_01:
+    input:
+        S("PART4", "MOTIF_01_consensus_scan.py"), S("PART4", "lib_motif.py"), LINE01,
+        f"{WP2}/FINAL/local/out/MOTIF/JASPAR2024_fungi_classes.tsv"
+    output: f"{OUT}/MOTIF/MOTIF01_consensus_sites.tsv", f"{OUT}/MOTIF/MOTIF01_consensus_enrichment.tsv"
+    conda: env("meme")
+    shell: py("MOTIF_01_consensus_scan.py")
+
+rule MOTIF_02:
+    input:
+        S("PART4", "MOTIF_02_sea.py"), rules.MOTIF_01.output, rules.LINE_00.output, rules.CHIP_04.output,
+        f"{WP2}/FINAL/local/out/MOTIF/JASPAR2024_fungi_classes.tsv"
+    output: [f"{OUT}/MOTIF/MOTIF02_{x}.tsv" for x in ("sets", "sea_all", "final_table")]
+    conda: env("meme")
+    shell: py("MOTIF_02_sea.py")
+
+rule PHENO_01:
+    input: S("PART4", "PHENO_01_phenotypes.py")
+    output: [f"{OUT}/PHENO/PHENO_{x}.tsv" for x in ("per_line", "growth_kinetics_18C", "eAUC_batches", "stats")]
+    conda: env("py")
+    shell: py("PHENO_01_phenotypes.py")
+
+rule PHENO_02:
+    input:
+        S("PART4", "PHENO_02_ancestor_dim2_effect.py"), rules.PHENO_00.output
+    output:
+        f"{OUT}/PHENO/PHENO_ancestor_dim2_ratio.tsv", f"{OUT}/PHENO/PHENO_ancestor_dim2_table.tsv"
+    conda: env("py")
+    shell: py("PHENO_02_ancestor_dim2_effect.py")
+
+rule part4:
+    input: GENE02, rules.MOTIF_02.output, rules.PHENO_01.output, rules.PHENO_02.output
+
+
+# =====================================================================================================================
+# Figures and supplementary tables
+# =====================================================================================================================
+# =====================================================================================================================
+# Population inputs, shared by Figure 5 panels a-d and Supplementary
+# Figure 12.  Defined here, above the Figure 5 block, because rule
+# fig5_panels_abcd uses them and rules are built in file order.
+# Keep existing results intact. The inserted/shifted PDFs and PNGs go to
+# figures/numbered_with_SuppFig12/output, and their source data to
+# figure_source_data/numbered_with_SuppFig12. Population inputs and scripts
+# are linked from allAboard_LINEs; wwpop_data and wwpop_annot can override
+# the input directories in the Snakemake config.
+INSERTED_FIG_OUTPUT = f"{FIG}/numbered_with_SuppFig12/output"
+INSERTED_FIG_SOURCE = f"{FIGURE_SOURCE}/numbered_with_SuppFig12"
+POP_DATA = os.path.abspath(os.path.expanduser(config.get("pop_data", f"{INPUT_DIR}/WWpopulation")))
+POP_ANNOT = os.path.abspath(os.path.expanduser(config.get("pop_annot", f"{INPUT_DIR}/WWpopulation/annotations")))
+POP_GENES = os.path.abspath(os.path.expanduser(os.environ["WWPOP_GENES"])) if os.environ.get("WWPOP_GENES") else ""
+POP_DESC = os.path.abspath(os.path.expanduser(os.environ["WWPOP_DESC"])) if os.environ.get("WWPOP_DESC") else ""
+# The call table: the derived subset when the archive holds it, else the full
+# table.  WWpop_common.R applies the same preference, so the two agree.
+POP_CALLS = next(
+    (f"{POP_DATA}/{name}" for name in
+     ("allIsolatesAssigned.subset.tsv.gz", "allIsolatesAssigned.tsv")
+     if os.path.isfile(f"{POP_DATA}/{name}")),
+    f"{POP_DATA}/allIsolatesAssigned.subset.tsv.gz")
+
+POP_OPTIONAL = [
+    str(p) for p in (
+        Path(POP_ANNOT) / "z.tritici.IPO323.annotations.txt",
+        Path(POP_DATA) / "z.tritici.IPO323.annotations.txt",
+        Path(POP_ANNOT) / "z.tritici.IPO323.annotations.gff",
+        Path(POP_DATA) / "z.tritici.IPO323.annotations.gff",
+        *(Path(p) for p in (POP_GENES, POP_DESC) if p),
+    ) if p.is_file()
+]
+
+
+# =====================================================================================================================
+# Figure 5 -- MFS1 promoter inserts in the worldwide population
+# =====================================================================================================================
+FIGSRC5 = f"{FIG}/source_data/Fig5"
+# derived from the per-isolate amplicon consensuses by MFS1_01
+MFS1_DERIVED = [f"{FIGSRC5}/amplicons_vs_mfs1ref.tsv",
+                f"{FIGSRC5}/mfs1_w2020_vs_ZymTri_2023.full.tsv"]
+# Manifest paths are part-relative and the part is stripped to locate the
+# original under WP2, so these mirror their real layout there.
+MFS1_AMPLICONS = f"{INPUT_DIR}/PART4/data/MFS1/2021_Elza/2_Consensus"
+# already staged by the original manifest, under PART1
+TE_LIBRARY = f"{INPUT_DIR}/PART1/data/01_annotations/ZymTri_2023.manCurTE.v1_0.fasta"
+# The sample sheet is authored, not staged from WP2: it ships with the code.
+MFS1_IDS = str(REPO / "PART5" / "mfs1_isolate_ids.tsv")
+# supplied, not derived: the reference, the measured EC50 phenotypes and the
+# curated insert-type calls that the Fig 5 panels read directly.  The sample
+# sheet (MFS1_IDS) is NOT here: no figure script reads it -- it is an input of
+# rule MFS1_01, which uses it to label isolates when deriving the BLAST tables
+# (a consensus file name is not the isolate label: 20-BLG17.fasta holds
+# BG17_2022-02-06_IIB, and that mapping is recorded, not recoverable).
+MFS1_SUPPLIED = [f"{FIGSRC5}/{n}" for n in (
+    "mfs1_atg_plus2000.fasta", "phenotypes_mfs1.txt",
+    "map_rows.tsv", "all_types.tsv")]
+# Panels a-d are R, from the same population data as Supp Fig 12.  The two
+# scripts are inputs of rule fig5_panels_abcd rather than of fig_Fig5: Fig5.py
+# no longer runs R itself, it consumes that rule's PDF.
+POP_FIG5 = [f"{FIG}/WWpopulation/Figure5_WWpopulation.R",
+            f"{FIG}/WWpopulation/WWpop_common.R"]
+
+
+# The 83 per-isolate amplicon consensuses are deposited separately and are
+# NOT redistributed in this archive; README.md gives the accession.  So this
+# rule exists only when someone has fetched them into MFS1_AMPLICONS.
+# Without them the two BLAST tables are ordinary supplied inputs: they ship
+# in figures/source_data/Fig5, written at assembly time by
+# build_full_pipeline.sh running this same script with the same flags.
+# Figure 5 builds either way; with the amplicons present the tables are
+# regenerated, so the derivation can be checked rather than taken on trust.
+MFS1_HAVE_AMPLICONS = bool(glob.glob(f"{MFS1_AMPLICONS}/*.fasta"))
+
+if MFS1_HAVE_AMPLICONS:
+
+    rule MFS1_01:
+        """Both MFS1 BLAST tables, from the 83 amplicon consensuses.  The e-values
+        differ because the two were separate runs, and the amplicons are oriented
+        to the reference first: roughly half the consensus files are in the
+        opposite orientation, which mirrors the coordinates Fig 5e/f draw from."""
+        input:
+            # S() returns the script plus the staged inputs and helpers it tracks,
+            # so it goes in unnamed and the bare path is passed via params
+            S("PART5", "MFS1_01_amplicon_blast.py"),
+            amplicons=MFS1_AMPLICONS,
+            ids=MFS1_IDS,
+            ref=f"{FIGSRC5}/mfs1_atg_plus2000.fasta",
+            library=TE_LIBRARY
+        output: MFS1_DERIVED
+        params:
+            out=FIGSRC5,
+            script=str(REPO / "PART5" / "MFS1_01_amplicon_blast.py")
+        conda: env("seq")
+        shell:
+            ENV + "python {params.script:q} --amplicons {input.amplicons:q}"
+            " --id-map {input.ids:q} --mfs1-ref {input.ref:q}"
+            " --te-library {input.library:q} --out {params.out:q}"
+            " --no-dust --orient-to-ref --evalue-mfs1 1e-3 --evalue-te 10"
+
+else:
+    print("note: the MFS1 amplicon consensuses are absent, so the two BLAST "
+          "tables are taken as supplied inputs rather than regenerated",
+          file=sys.stderr)
+
+
+rule fig5_panels_abcd:
+    """Figure 5 panels a-d, from the worldwide population data.
+
+    Figure5_WWpopulation.R used to be run by Fig5.py through a bare
+    "Rscript", from inside the python conda environment, which has no R: it
+    worked only because a system R happened to be on PATH.  It is a rule of
+    its own now, with the R stack of envs/r_wwpop.yaml, and Fig5.py consumes
+    the PDF it writes.  The script sources WWpop_common.R by bare name, so it
+    runs beside a link to it, and takes its output directory from WWPOP_OUT."""
+    input:
+        script=f"{FIG}/WWpopulation/Figure5_WWpopulation.R",
+        common=f"{FIG}/WWpopulation/WWpop_common.R",
+        data=[POP_CALLS] + [f"{POP_DATA}/{name}" for name in
+              ("Metadata_WWpopulation.txt", "contigs_IPO323_baril.txt")],
+        gff=f"{POP_ANNOT}/z.tritici.IP0323.reannot.gff3",
+        optional=POP_OPTIONAL
+    output:
+        pdf=f"{FIG}/output/Figure5_top_abcd.pdf",
+        png=f"{FIG}/output/Figure5_top_abcd.png",
+        src=[f"{FIGSRC5}/{name}.tsv" for name in
+             ("Fig5a", "Fig5b", "Fig5b_per_strain", "Fig5d_genes", "Fig5d_insertions")],
+        session=f"{FIGSRC5}/sessionInfo_Fig5.txt"
+    params:
+        rscript=wwpop_rscript(),
+        data=POP_DATA,
+        annot=POP_ANNOT,
+        genes=POP_GENES,
+        desc=POP_DESC,
+        source_dir=FIGSRC5,
+        out_dir=f"{FIG}/output"
+    conda: env("r_wwpop")
+    shadow: "minimal"
+    shell:
+        r"""
+        tmp=$(mktemp -d "$PWD/fig5abcd.XXXXXXXX")
+        ln -s {input.common:q} "$tmp/WWpop_common.R"
+        cp {input.script:q} "$tmp/Figure5_WWpopulation.R"
+        mkdir -p "$tmp/out" {params.out_dir:q} {params.source_dir:q}
+        (cd "$tmp" && WWPOP_DATA={params.data:q} WWPOP_ANNOT={params.annot:q}             WWPOP_GENES={params.genes:q} WWPOP_DESC={params.desc:q}             WWPOP_SIZE=210x198 WWPOP_NAME=Figure5_top_abcd             WWPOP_OUT="$tmp/out" {params.rscript:q} Figure5_WWpopulation.R)
+        cp "$tmp/out/Figure5_top_abcd.pdf" {output.pdf:q}
+        cp "$tmp/out/Figure5_top_abcd.png" {output.png:q}
+        for f in Fig5a Fig5b Fig5b_per_strain Fig5d_genes Fig5d_insertions; do
+            cp "$tmp/out/SourceData_Fig5/$f.tsv" {params.source_dir:q}/
+        done
+        cp "$tmp/out/SourceData_Fig5/sessionInfo_Fig5.txt" {params.source_dir:q}/
+        # Panel c needs the functional gene table (HAVE_CAT); it is undeclared
+        # rather than optional-output so the rule does not fail without it,
+        # and collect_Fig5 globs the directory, so it is still collected.
+        if test -f "$tmp/out/SourceData_Fig5/Fig5c.tsv"; then
+            cp "$tmp/out/SourceData_Fig5/Fig5c.tsv" {params.source_dir:q}/
+        else
+            echo "  NOTE: no Fig5c.tsv -- the functional gene table was absent"
+        fi
+        if test -f "$tmp/out/SourceData_Fig5/SourceData_Fig5.xlsx"; then
+            cp "$tmp/out/SourceData_Fig5/SourceData_Fig5.xlsx" {params.source_dir:q}/
+        fi
+        """
+
+
+FIGURES = {
+    "Fig1": rules.mC_01.output + rules.EV_01.output + rules.TE_00.output + rules.TE_01.output + PREP_COPIES,
+    "Fig2": LINE01 + RNA02 + RNA02_PROFILES + RNA03 + rules.RNA_05.output + rules.RNA_07.output
+            + rules.LINE_03.output + PREP_COPIES,
+    "Fig3": INS + rules.CHIP_04.output + rules.CHIP_06.output,
+    "Fig4": GENE01,
+    "Fig5": MFS1_DERIVED + MFS1_SUPPLIED + [rules.fig5_panels_abcd.output.pdf],
+    "SuppFig1": rules.mC_01.output + rules.mC_02.output,
+    "SuppFig2": rules.SNP_01.output + PREP_COPIES,
+    "SuppFig3": rules.EV_01.output + rules.TE_01.output + PREP_COPIES,
+    "SuppFig4": LINE01 + rules.LINE_02.output,
+    "SuppFig5": rules.LINE_04.output,
+    "SuppFig6": RNA02 + RNA02_PROFILES + RNA03 + rules.RNA_05.output + rules.RNA_07.output
+                + rules.LINE_03.output + rules.mC_02.output + [KMER("IPO323_WT_parent")],
+    "SuppFig7": INS,
+    "SuppFig8": rules.CHIP_10.output + rules.CHIP_12.output + rules.CHIP_06.output + PREP_MAP,
+    "SuppFig9": rules.CHIP_04.output + rules.CHIP_11.output + rules.CHIP_06.output + INS,
+    "SuppFig10": GENE01,
+    "SuppFig11": rules.PHENO_01.output,
+    "SuppFig13": rules.RNA_04.output,
+    "SuppFig14": rules.CHIP_03_corr.output + PREP_COPIES,
+}
+FIG_IMPORTS = {
+    # one position higher than before the supplementary renumbering: the
+    # script that was SuppFig5.py is SuppFig6.py, SuppFig7.py is SuppFig8.py
+    "Fig2": ["SuppFig6.py"], "SuppFig6": ["Fig2.py"],
+    "Fig3": ["SuppFig9.py", "SuppFig8.py"],
+    "SuppFig9": ["Fig3.py", "SuppFig8.py"], "SuppFig10": ["Fig4.py"],
+    "Fig5": ["panel_ec50.py", "plot_blast_attribution.py", "assemble_pdf.py"],
+}
+# The source data a figure writes is declared as a directory, not a file
+# list.  Three things make a hand-kept list break: the supplementary
+# renumbering moved files into new directories without renaming them, a
+# figure that imports another writes the producer's names into its own
+# directory, and the --extra panels add files that a default run does not
+# produce.  A declared output that the script does not write fails the rule,
+# so the directory is the honest unit.
+TABLES = {
+    # Table 1 and Tables 11-16 are curated, not generated, so they are inputs.
+    # Table 3 previously declared rules.EV_02.output, but F_STable3.py reads
+    # EV_01, SNP_01, TE_00 and TE_01 directly -- EV_02 was an over-declared
+    # input and the only reason that rule ran.
+    2: rules.mC_01.output,
+    3: rules.EV_01.output + rules.SNP_01.output + rules.TE_00.output
+       + rules.TE_01.output + PREP_COPIES,
+    4: rules.LINE_03.output + RNA02 + PREP_COPIES,
+    5: LINE01,
+    6: RNA02 + RNA03 + rules.RNA_05.output + rules.RNA_07.output + [KMER("IPO323_WT_parent")],
+    7: GENE01 + GENE02 + PREP_COPIES,
+    8: GENE01 + GENE02 + PREP_COPIES,
+    9: GENE02,
+    10: rules.MOTIF_02.output,
+}
+TABLE_SOURCES = {
+    2: ["F_STable2.tsv"], 3: ["F_STable3_evolved_lines.tsv"],
+    4: ["F_STable4a_parents.tsv", "F_STable4b_IPO323_expressed_copies.tsv"],
+    5: ["F_STable5_insertions_vs_TE_library_and_genome.tsv"], 6: ["F_STable6_pilot_passenger.tsv"],
+    7: ["F_STable7_SNP_genes.tsv"], 8: ["F_STable8_SNP_genes.tsv"],
+    9: ["F_STable9_insertion_genes.tsv"], 10: ["F_STable10_motifs.tsv"],
+}
+
+def fig_output(fig):
+    number = int(fig[7:]) if fig.startswith("SuppFig") else 0
+    directory = "output_renumbered" if number >= 5 else "output"
+    # Every figure emits a PDF (the deliverable) and a PNG preview.  Fig 5 is
+    # the exception: it is composed from component PDFs by pypdf (Fig5.py), and
+    # the py env has no PDF rasteriser, so it produces the PDF only.  Nothing in
+    # _verify or the release bundler consumes the PNGs, so this costs nothing.
+    exts = ("pdf",) if fig == "Fig5" else ("pdf", "png")
+    return [f"{FIG}/{directory}/{fig}.{ext}" for ext in exts]
+
+
+def fig_source_dir(fig):
+    number = int(fig[7:]) if fig.startswith("SuppFig") else 0
+    sub_ = "source_data_renumbered" if number >= 5 else "source_data"
+    return f"{FIG}/{sub_}/{fig}"
+
+
+# Figure 5 is the one figure whose source_data directory holds supplied inputs
+# as well as generated tables: the reference fasta, the measured phenotypes,
+# map_rows.tsv and all_types.tsv are shipped, not derived, and MFS1_01 writes
+# its two BLAST tables there too.  So that directory is NOT declared as a
+# directory() output -- Snakemake removes a directory output when its job
+# fails or is forced, which would delete files that cannot be regenerated,
+# and an output inside it is a ChildIOException.  Fig 5 declares the four
+# tables its panels write instead; every other figure keeps the directory.
+FIG5_SRC_TABLES = ("Fig5e_insert_map.tsv", "Fig5f_blast_hits.tsv",
+                   "Fig5g_ec50.tsv", "Fig5g_ec50_stats.tsv")
+
+
+def fig_source_files(fig):
+    """The generated source-data paths, or [] when the whole directory is."""
+    if fig == "Fig5":
+        return [f"{fig_source_dir(fig)}/{name}" for name in FIG5_SRC_TABLES]
+    return []
+
+
+def fig_source_output(fig):
+    return fig_source_files(fig) or [directory(fig_source_dir(fig))]
+
+
+def fig_source_input(fig):
+    return fig_source_files(fig) or [fig_source_dir(fig)]
+
+
+for fig, ins in FIGURES.items():
+    rule:
+        name: f"fig_{fig}"
+        input:
+            ins, f"{FIG}/{fig}.py", f"{FIG}/style.py", f"{FIG}/figure_helpers.py",
+            [f"{FIG}/{name}" for name in FIG_IMPORTS.get(fig, [])]
+        output: fig_output(fig) + fig_source_output(fig)
+        params: cmd=ENV + f"python {shlex.quote(f'{FIG}/{fig}.py')}"
+        conda: env("py")
+        shell: "{params.cmd}"
+
+for fig in FIGURES:
+    rule:
+        name: f"collect_{fig}"
+        input:
+            sources=fig_source_input(fig),
+            script=str(REPO / "collect_figure_source.py")
+        output: directory(f"{FIGURE_SOURCE}/{fig}")
+        params:
+            destination=f"{FIGURE_SOURCE}/{fig}",
+            # the directory itself: for Fig 5 the input is the four generated
+            # tables, so the glob cannot come from {input.sources}
+            sources=fig_source_dir(fig)
+        conda: env("py")
+        shell: "python {input.script:q} --destination {params.destination:q} {params.sources:q}/*"
+
+
+rule fig_inserted_SuppFig12:
+    input:
+        script=f"{FIG}/WWpopulation/SuppFig12.R",
+        common=f"{FIG}/WWpopulation/WWpop_common.R",
+        data=[POP_CALLS] + [f"{POP_DATA}/{name}" for name in
+              ("Metadata_WWpopulation.txt", "contigs_IPO323_baril.txt")],
+        gff=f"{POP_ANNOT}/z.tritici.IP0323.reannot.gff3",
+        optional=POP_OPTIONAL
+    output:
+        pdf=f"{INSERTED_FIG_OUTPUT}/SuppFig12.pdf",
+        png=f"{INSERTED_FIG_OUTPUT}/SuppFig12.png",
+        a=f"{INSERTED_FIG_SOURCE}/SuppFig12/SuppFig12a.tsv",
+        b=f"{INSERTED_FIG_SOURCE}/SuppFig12/SuppFig12b.tsv",
+        perm=f"{INSERTED_FIG_SOURCE}/SuppFig12/SuppFig12b_permuted.tsv",
+        c=f"{INSERTED_FIG_SOURCE}/SuppFig12/SuppFig12c.tsv",
+        null=f"{INSERTED_FIG_SOURCE}/SuppFig12/SuppFig12c_null.tsv",
+        session=f"{INSERTED_FIG_SOURCE}/SuppFig12/sessionInfo_SuppFig12.txt"
+    params:
+        rscript=wwpop_rscript(),
+        data=POP_DATA,
+        annot=POP_ANNOT,
+        genes=POP_GENES,
+        desc=POP_DESC,
+        source_dir=f"{INSERTED_FIG_SOURCE}/SuppFig12"
+    conda: env("r_wwpop")
+    shadow: "minimal"
+    shell:
+        r"""
+        tmp=$(mktemp -d "$PWD/figure.XXXXXXXX")
+        ln -s {input.common:q} "$tmp/WWpop_common.R"
+        mkdir "$tmp/out"
+        (cd "$tmp" && WWPOP_DATA={params.data:q} WWPOP_ANNOT={params.annot:q} \
+            WWPOP_GENES={params.genes:q} WWPOP_DESC={params.desc:q} \
+            WWPOP_OUT="$tmp/out" {params.rscript:q} {input.script:q})
+        mkdir -p {INSERTED_FIG_OUTPUT:q} {params.source_dir:q}
+        cp "$tmp/out/SuppFig12_WWpopulation_clusters.pdf" {output.pdf:q}
+        cp "$tmp/out/SuppFig12_WWpopulation_clusters.png" {output.png:q}
+        cp "$tmp/out/SourceData_SuppFig12/SuppFig12a.tsv" {output.a:q}
+        cp "$tmp/out/SourceData_SuppFig12/SuppFig12b.tsv" {output.b:q}
+        cp "$tmp/out/SourceData_SuppFig12/SuppFig12b_permuted.tsv" {output.perm:q}
+        cp "$tmp/out/SourceData_SuppFig12/SuppFig12c.tsv" {output.c:q}
+        cp "$tmp/out/SourceData_SuppFig12/SuppFig12c_null.tsv" {output.null:q}
+        cp "$tmp/out/SourceData_SuppFig12/sessionInfo_SuppFig12.txt" {output.session:q}
+        if test -f "$tmp/out/SourceData_SuppFig12/SourceData_SuppFig12.xlsx"; then
+            cp "$tmp/out/SourceData_SuppFig12/SourceData_SuppFig12.xlsx" {params.source_dir:q}/SourceData_SuppFig12.xlsx
+        fi
+        """
+
+# Two rules were removed here.  They ran SuppFig12.py and copied its output
+# out under the next number, which is how the supplementary renumbering used
+# to be applied.  The scripts were since renamed on disk -- figures/ holds
+# SuppFig13.py and SuppFig14.py and no SuppFig12.py -- so those rules
+# referenced a script that does not exist, and SuppFig13 and SuppFig14 are
+# now ordinary entries in FIGURES.
+
+# Table rules.  Recreated verbatim from the original workflow except for the
+# curated tables: TABLES now holds 2-10 only, so the original branch that
+# added HPC_pipelines/methods/00.methods_tables.py for number >= 12 and the
+# EulerTables.py branch for number > 10 are both unreachable and dropped.
+# Tables 1 and 11-16 are supplied under reference/tables/, not generated.
+for number, ins in TABLES.items():
+    rule:
+        name: f"table_{number}"
+        input:
+            ins, f"{FIG}/build_supplementary_tables.py", f"{FIG}/style.py",
+            f"{FIG}/" + (f"F_STable{number}.py" if number <= 3 else "SuppTables.py")
+        output:
+            [f"{FIG}/output_renumbered/F_STable{number}.xlsx"] +
+            [f"{FIG}/source_data_renumbered/F_STable{number}/{name}"
+             for name in TABLE_SOURCES.get(number, [])]
+        params: cmd=ENV + f"python {shlex.quote(f'{FIG}/build_supplementary_tables.py')} --table {number}"
+        conda: env("py")
+        shell: "{params.cmd}"
+
+
+# Supplementary Tables 13-16: HPC sequencing/assembly/QC stats, built by
+# EulerTables.py via 00.methods_tables.py from the small QC files staged under
+# input_data/methods_qc.  ENV sets FIGURE_INPUTS_ROOT to figure_inputs for the
+# other scripts, so it is overridden here to point at methods_qc.  Each rule
+# depends on that table's primary QC input so a missing stage is caught.
+METHODS_QC = os.path.abspath(f"{INPUT_DIR}/methods_qc")
+EULER_PRIMARY = {
+    13: f"{METHODS_QC}/data/09_PacBio/FINAL/pacbio_samples.tsv",
+    14: f"{METHODS_QC}/FINAL/HPC_pipelines/methods/00.assembly_stats.tsv",
+    15: f"{METHODS_QC}/data/05_RNAseq/FINAL/qc/qc_summary.tsv",
+    16: f"{METHODS_QC}/data/08_ChIPseq/FINAL/qc/read_table.tsv",
+}
+for number in (13, 14, 15, 16):
+    rule:
+        name: f"table_{number}"
+        input:
+            EULER_PRIMARY[number],
+            f"{FIG}/build_supplementary_tables.py",
+            f"{FIG}/EulerTables.py",
+            f"{FIG}/00.methods_tables.py"
+        output: f"{FIG}/output_renumbered/F_STable{number}.xlsx"
+        params:
+            cmd=ENV + f"export FIGURE_INPUTS_ROOT={shlex.quote(METHODS_QC)}; "
+                      f"python {shlex.quote(f'{FIG}/build_supplementary_tables.py')} --table {number}"
+        conda: env("py")
+        shell: "{params.cmd}"
+
+
+rule figures:
+    input:
+        [path for fig in FIGURES for path in fig_output(fig)],
+        [f"{FIGURE_SOURCE}/{fig}" for fig in FIGURES],
+        rules.fig_inserted_SuppFig12.output
+
+rule tables:
+    input: [f"{FIG}/output_renumbered/F_STable{n}.xlsx" for n in list(TABLES) + [13, 14, 15, 16]]
+
+
+# =====================================================================================================================
+localrules: all, part1, part2, part3, part4, figures, tables, extras,
+            stage_inputs_PART1, stage_inputs_PART2, stage_inputs_PART3, stage_inputs_PART4
+
+rule growth_table:
+    """The ancestor growth fits and the dim2 effect -- K, r, doubling time,
+    t90 and Ne.  Reported in the Supplementary Notes, and deliberately not
+    part of the figure source data of the Zenodo figure archive, so it is a
+    target of this workflow only."""
+    input: rules.PHENO_00.output + rules.PHENO_02.output
+    output: directory(f"{FIGURE_SOURCE}/growth")
+    shell: "mkdir -p {output:q} && cp {input:q} {output:q}/"
+
+
+rule extras:
+    """Outputs that no figure or table reads but the text cites: the sequence
+    grouping robustness and cut sensitivity of LINE_07, and the growth table."""
+    input: rules.LINE_07.output, rules.growth_table.output
+
+
+rule all:
+    default_target: True
+    input:
+        # Only the figures, the tables and the cited extras.  Requesting
+        # part1-part4 as well built every PART output whether or not anything
+        # downstream read it; Snakemake walks back from these targets and runs
+        # exactly the pre-analysis they need, which is what keeps the archive
+        # free of files nothing uses.
+        rules.figures.input, rules.tables.input, rules.extras.input

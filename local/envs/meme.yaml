@@ -1,0 +1,9 @@
+# MOTIF_01 / 02: python + MEME suite (fimo, sea, fasta-shuffle-letters, fasta-get-markov) + BLAST+
+channels: [conda-forge, bioconda]
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - scipy
+  - meme
+  - blast

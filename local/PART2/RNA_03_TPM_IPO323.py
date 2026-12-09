@@ -167,11 +167,15 @@ def main():
                      "CPM_WT_sum": cw.mean(), "CPM_dim2_sum": cd.mean(), "dim2_over_WT": cd.mean() / cw.mean(),
                      "share_of_passenger_CPM_WT_pct": 100 * cw.mean() / fam_w.mean(),
                      "share_of_passenger_CPM_dim2_pct": 100 * cd.mean() / fam_d.mean(), **rows_k})
-    a = pas.loc[pas.gain, "log2FC"].dropna()
-    b = pas.loc[~pas.gain, "log2FC"].dropna()
+    # the shrunk log2FC, as everywhere else downstream (RNA_02 figures and the delta5mC correlation). Shrinkage
+    # depends on each copy's standard error, so it is not a monotone transformation across copies and can in
+    # principle change a rank test; with the unshrunk column P = 9.2e-21 instead of 1.9e-20 here.
+    a = pas.loc[pas.gain, "log2FC_shrunk"].dropna()
+    b = pas.loc[~pas.gain, "log2FC_shrunk"].dropna()
     rows.append({"class": "all passenger copies (family)", "n": len(allp), "CPM_WT_sum": fam_w.mean(),
                  "CPM_dim2_sum": fam_d.mean(), "dim2_over_WT": fam_d.mean() / fam_w.mean(),
-                 "MWU_P_log2FC_gain_vs_nogain": stats.mannwhitneyu(a, b).pvalue if len(a) and len(b) else np.nan})
+                 "MWU_P_log2FC_shrunk_gain_vs_nogain": stats.mannwhitneyu(a, b).pvalue
+                 if len(a) and len(b) else np.nan})
     s = pd.DataFrame(rows)
     s.to_csv(os.path.join(RNA, "IPO323_passenger_split_summary.tsv"), sep="\t", index=False, float_format="%.4g")
     print(s.to_string(index=False))

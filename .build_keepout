@@ -1,0 +1,21 @@
+# Files removed from this archive by hand.  rsync --exclude-from reads this,
+# so a rebuild does not bring them back.  Add a line when you delete
+# something from full_pipeline/figures that still exists in ../../figures.
+# Release-engineering tools: they build and check the deposit, they are not
+# part of the analysis a reader reruns.
+make_zenodo_archive.py
+reorganise_source_data.py
+reconcile_fig1_table3.py
+trace_used_source_data.py
+verify_release.py
+# Fig 5 working notes, superseded by the archive README.
+FIG5_INTEGRATION.md
+FIG5_QUICKSTART.txt
+Fig5_README.md
+# Superseded or duplicated.
+SuppFig5_legend.md
+SuppTables (from backup).py
+
+# Redundant: Supplementary Table 4 is built by SuppTables.py (--table 4),
+# so the standalone F_STable4.py is unused.
+F_STable4.py

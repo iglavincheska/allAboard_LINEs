@@ -1,0 +1,10 @@
+# LINE_01 / 03 / 04 / 05: python + BLAST+, HMMER, MAFFT
+channels: [conda-forge, bioconda]
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - scipy
+  - blast
+  - hmmer
+  - mafft

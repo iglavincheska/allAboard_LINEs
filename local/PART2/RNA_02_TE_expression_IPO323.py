@@ -35,8 +35,11 @@ Outputs (local/out/RNA/):
   IPO323_1058_profile_bins_fullORF.tsv  per genotype, replicate and bin, over the copies of PROFILE_SETS: summed
                                         coverage (all reads 1/NH; unique reads only = coverage_unique); 5mC per bin
   IPO323_1058_profile_regions_fullORF.tsv  per region: WT / +dim2 means, ratio, Welch P
-Run (after RNA_01_deseq2_IPO323.R and 5mC_02_parent_TE_copies.py): python RNA_02_TE_expression_IPO323.py
+Run (after RNA_01 and 5mC_02): python RNA_02_TE_expression_IPO323.py --copies-only
+    Run LINE_05, then: python RNA_02_TE_expression_IPO323.py --profile-only
+    Without either option, both phases run as before; the profile is skipped if LINE_05 has not run.
 """
+import argparse
 import os
 import re
 import numpy as np
@@ -162,8 +165,21 @@ def deleted_copies(meta):
     return out
 
 
-def main():
+def main(copies_only=False, profile_only=False):
     os.makedirs(OUT, exist_ok=True)
+    if profile_only:
+        if "full_ORF" in PROFILE_SETS and not os.path.isfile(FULL_ORF_TAB):
+            raise FileNotFoundError(f"{FULL_ORF_TAB} is required; run LINE_05 first")
+        current_ref = f"{L.LOCAL_OUT}/LINEs/05.LINEs.1_3prime_fam1058_representative.fa"
+        if not os.path.isfile(current_ref):
+            raise FileNotFoundError(f"{current_ref} is required; run LINE_01 first")
+        tab = pd.read_csv(os.path.join(OUT, "IPO323_TE_copies_expression.tsv"), sep="\t",
+                          dtype={"family": str}).set_index("copy")
+        sel = pd.read_csv(os.path.join(OUT, "IPO323_groups_log2FC_5mC.tsv"), sep="\t",
+                          dtype={"family": str})
+        for pset, suffix in PROFILE_SETS.items():
+            profile(tab, sel, pset, suffix, strict=True)
+        return
     meta, uniq = fc_matrix("unique")
     _, alln = fc_matrix("all")
     meta = meta.copy()
@@ -282,8 +298,9 @@ def main():
                                float_format="%.4g")
     print(pd.DataFrame(trows).to_string(index=False))
     matched_5mC()
-    for pset, suffix in PROFILE_SETS.items():
-        profile(tab, sel, pset, suffix)
+    if not copies_only:
+        for pset, suffix in PROFILE_SETS.items():
+            profile(tab, sel, pset, suffix)
 
 
 def matched_5mC():
@@ -345,7 +362,7 @@ def group_tests(sel, thr):
     return trows
 
 
-def profile(tab, sel, pset, suffix):
+def profile(tab, sel, pset, suffix, strict=False):
 
     # Fig 2f / Supp Fig 6 --extra profile: fam_1058 profile
     lib = dict(read_fasta(TE_LIBRARY))
@@ -402,6 +419,8 @@ def profile(tab, sel, pset, suffix):
         meth = pd.DataFrame(mrows).dropna().groupby(["genotype", "pos"]).meth.mean().rename("meth_mean").reset_index()
         prof = prof.merge(meth, on=["genotype", "pos"], how="left")
     except Exception as ex:                                              # pyBigWig missing / bigwig not found
+        if strict:
+            raise
         print(f"  NOTE: 5mC along the element not computed ({ex})")
     prof.to_csv(os.path.join(OUT, f"IPO323_1058_profile_bins{suffix}.tsv"), sep="\t", index=False, float_format="%.5g")
     reg_rows = []
@@ -423,4 +442,9 @@ def profile(tab, sel, pset, suffix):
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    phases = parser.add_mutually_exclusive_group()
+    phases.add_argument("--copies-only", action="store_true", help="build copy tables before LINE_05")
+    phases.add_argument("--profile-only", action="store_true", help="build profiles after LINE_05")
+    args = parser.parse_args()
+    main(copies_only=args.copies_only, profile_only=args.profile_only)

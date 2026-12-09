@@ -26,26 +26,42 @@ FINAL/local/TE_00_inputs.py.
 Run:
   snakemake -s workflow/Snakefile --configfile config/config.yaml -n      # dry run
   snakemake -s workflow/Snakefile --configfile config/config.yaml -j 4
+Set WP2_ROOT and TREMOLO_DIR to use staged inputs, and LOCAL_OUT for the output parent.
 """
 import csv
+import os
 from pathlib import Path
 
 configfile: "config/config.yaml"
 
+ORIGINAL_WP2 = Path("/Users/iglavinchesk/WP2")
+
+
+def input_path(path):
+    root = os.environ.get("WP2_ROOT")
+    source = Path(path)
+    if root and (source == ORIGINAL_WP2 or ORIGINAL_WP2 in source.parents):
+        return str(Path(root) / source.relative_to(ORIGINAL_WP2))
+    return path
+
+
 SAMPLE_SHEET = config["sample_sheet"]
-OUTDIR = config["outdir"]
-TELIB = config["te_library"]
-REFERENCES = config["references"]          # strain -> WT-parent assembly the pbsv VCFs were called against
+OUTDIR = str(Path(os.environ["LOCAL_OUT"]) / "te_merge") if "LOCAL_OUT" in os.environ else config["outdir"]
+TELIB = input_path(config["te_library"])
+REFERENCES = {strain: input_path(path) for strain, path in config["references"].items()}
 SV_TYPES = config["sv_types"]
 MIN_SV_LEN, MAX_SV_LEN = config["min_sv_len"], config["max_sv_len"]
 MIN_PIDENT, MIN_QCOV = config["min_pident"], config["min_qcov"]
 MERGE_WINDOW = config["merge_window"]
-JOINT_VCFS = config["joint_vcfs"]          # strain -> joint pbsv VCF (PacBio pipeline v2, step 08)
+JOINT_VCFS = {strain: input_path(path) for strain, path in config["joint_vcfs"].items()}
 SCRIPTS = Path(workflow.basedir).parent / "scripts"
 
 SAMPLES = {}
 with open(SAMPLE_SHEET) as fh:
     for row in csv.DictReader(fh, delimiter="\t"):
+        row["vcf"] = input_path(row["vcf"])
+        if "TREMOLO_DIR" in os.environ:
+            row["tremolo_dir"] = str(Path(os.environ["TREMOLO_DIR"]) / Path(row["tremolo_dir"]).name)
         SAMPLES[row["sample"]] = row
 EVOLVED = [s for s, r in SAMPLES.items() if r["role"] == "evolved"]
 PARENTS = [s for s, r in SAMPLES.items() if r["role"] == "parent"]
@@ -76,12 +92,13 @@ rule extract_vcf_candidates:
 
 rule align_te_library:
     input:
-        fasta=rules.extract_vcf_candidates.output.fasta
+        fasta=rules.extract_vcf_candidates.output.fasta,
+        te_library=TELIB
     output:
         paf=f"{OUTDIR}/{{sample}}/te_candidates.paf"
     threads: 2
     shell:
-        "minimap2 -x asm20 --secondary=no -N 5 -c -t {threads} {TELIB} {input.fasta} > {output.paf}"
+        "minimap2 -x asm20 --secondary=no -N 5 -c -t {threads} {input.te_library} {input.fasta} > {output.paf}"
 
 
 rule paf_to_bed:
@@ -144,12 +161,13 @@ rule extract_joint_candidates:
 
 rule align_joint:
     input:
-        fasta=rules.extract_joint_candidates.output.fasta
+        fasta=rules.extract_joint_candidates.output.fasta,
+        te_library=TELIB
     output:
         paf=f"{OUTDIR}/joint/{{strain}}/te_candidates.paf"
     threads: 2
     shell:
-        "minimap2 -x asm20 --secondary=no -N 5 -c -t {threads} {TELIB} {input.fasta} > {output.paf}"
+        "minimap2 -x asm20 --secondary=no -N 5 -c -t {threads} {input.te_library} {input.fasta} > {output.paf}"
 
 
 rule joint_paf_to_bed:

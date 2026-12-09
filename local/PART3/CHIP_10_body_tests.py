@@ -26,7 +26,7 @@ Groups     old passengers (lib_groups subgroups), new insertions (WT SC2 only), 
 Outputs    local/out/CHIP/IPO323_lines_mappability_per_copy.tsv, IPO323_lines_mappability_groups.tsv,
            IPO323_{lines,parents}_body_groups.tsv, IPO323_{lines,parents}_body_vs_matched.tsv,
            IPO323_{lines,parents}_group_pairwise.tsv, IPO323_{parents,lines_parents}_body_paired.tsv,
-           IPO323_body_ancova.tsv, IPO323_body_interaction.tsv
+           IPO323_lines_body_ancova.tsv, IPO323_lines_body_interaction.tsv
 Run (after CHIP_03, CHIP_06):  python CHIP_10_body_tests.py
 """
 import os
@@ -194,8 +194,8 @@ def ancova(B):
                        "P": 2 * stats.t.sf(abs(beta[j] / se[j]), dof), "n": len(q)})
     BA, BI = pd.DataFrame(ba), pd.DataFrame(bi)
     BA["P_BH"], BI["P_BH"] = S.bh(BA.P), S.bh(BI.P)
-    BA.to_csv(os.path.join(C.OUT, "IPO323_body_ancova.tsv"), sep="\t", index=False, float_format="%.5g")
-    BI.to_csv(os.path.join(C.OUT, "IPO323_body_interaction.tsv"), sep="\t", index=False, float_format="%.5g")
+    BA.to_csv(os.path.join(C.OUT, "IPO323_lines_body_ancova.tsv"), sep="\t", index=False, float_format="%.5g")
+    BI.to_csv(os.path.join(C.OUT, "IPO323_lines_body_interaction.tsv"), sep="\t", index=False, float_format="%.5g")
     print(BA[["genotype", "mark", "term", "n_group", "coef", "P_BH"]].round(3).to_string(index=False))
 
 

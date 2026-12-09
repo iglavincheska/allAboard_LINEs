@@ -1,0 +1,4 @@
+# CHIP_00a whole-genome PAFs
+channels: [conda-forge, bioconda]
+dependencies:
+  - minimap2

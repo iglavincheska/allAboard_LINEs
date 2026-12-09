@@ -174,8 +174,9 @@ def merged_len(intervals):
     return tot + (cur[1] - cur[0] + 1 if cur else 0)
 
 
-def blast(query, subject, out):
-    subprocess.run(["blastn", "-task", "blastn", "-query", query, "-subject", subject, "-evalue", str(MAX_EVALUE),
+def blast(query, subject, out, evalue=None):
+    subprocess.run(["blastn", "-task", "blastn", "-query", query, "-subject", subject,
+                    "-evalue", str(MAX_EVALUE if evalue is None else evalue),
                     "-dust", "no", "-outfmt", "6 " + " ".join(BLAST_COLS), "-out", out], check=True)
     if os.path.getsize(out) == 0:
         return pd.DataFrame(columns=BLAST_COLS)
@@ -320,6 +321,7 @@ sim = ins.merge(al[["id", "class", "strand_vs_genome"]], on="id")
 sim["strand"] = [st if st in "+-" and st != "" else ("-" if lib_strand.get(i) == "minus" else "+")
                  for i, st in zip(sim.id, sim.strand_vs_genome)]
 sim["seq_or"] = [revcomp(x) if st == "-" else x for x, st in zip(sim.seq, sim.strand)]
+write_fasta(os.path.join(OUT_DIR, "05.LINEs.1_oriented.fa"), list(zip(sim.id, sim.seq_or)))
 sim["found_in"] = sim.get("found_in", pd.Series("?", index=sim.index)).fillna("?")
 reps_ = sim.samples.map(lambda x: sorted(set(re.findall(r"_(R\d+)(?=_|,|$)", x))))
 sim["replicate"] = [r_[0] if len(r_) == 1 else (">1 replicate" if r_ else "?") for r_ in reps_]
@@ -344,6 +346,7 @@ if n >= 2:
     aa = aa.drop_duplicates("pair")
     aa["coverage"] = (aa.length / np.minimum(aa.qlen, aa.slen)).clip(upper=1)
     aa["distance"] = 1 - aa.pident / 100 * aa.coverage
+    aa.drop(columns="pair").to_csv(os.path.join(OUT_DIR, "05.LINEs.1_pairs.tsv"), sep="\t", index=False)
     ids = sim.id.tolist()
     ix = {k: i for i, k in enumerate(ids)}
     D = np.ones((n, n))
@@ -918,13 +921,15 @@ else:
             # -------------------------------------------------------------------
             # 8d. do the passengers match any OTHER TE family? EVERY group consensus (the passengers and the
             #     fam_1058 group, as the contrast) is aligned to the curated TE library (all families, blastn
-            #     >= CONTROL_MIN_BP), keeping the best HSP per library family. The point is the ranking: if a
+            #     E <= 1e-5, HSPs >= CONTROL_MIN_BP), keeping the best HSP per library family. The point is the ranking: if a
             #     family outside fam 148/164/1222 and the pilot matched better, it would appear here.
             #     (Supp Table 3)
             # -------------------------------------------------------------------
             afa = os.path.join(tmp, "all_group_consensus.fa")
             write_fasta(afa, [(g_, gcons[g_]) for g_ in sorted(gcons)])
-            gl = blast(afa, TE_LIBRARY, os.path.join(tmp, "group_consensus_vs_library.tsv"))
+            # E <= 1e-5 as in 8a-8c: this is a NEGATIVE result (no family outside the four matches), so the
+            # permissive threshold is the conservative one. Checked: 1e-10 and 1e-5 give the same families.
+            gl = blast(afa, TE_LIBRARY, os.path.join(tmp, "group_consensus_vs_library.tsv"), evalue=1e-5)
             gl = gl[gl.length >= CONTROL_MIN_BP].copy()
             if len(gl):
                 gl["library_family"] = gl.sseqid.map(lambda x: f"fam_{fam_of(x)}" if fam_of(x) else x)

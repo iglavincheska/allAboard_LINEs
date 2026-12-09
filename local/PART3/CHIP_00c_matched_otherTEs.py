@@ -25,6 +25,17 @@ import lib_sc2_insertions
 
 PARENT_FEAT = os.path.join(C.OUT, f"kmer_mappability_{C.WT_P}_k150.tsv")       # MAP_01
 NEW = "new insertion"
+MATCH_DRAWS = 100        # replicate matched sets (seeds MATCH_SEED+1 .. +MATCH_DRAWS) for the pooled CIs
+OUT_MAIN = "IPO323_matched_otherTEs.tsv"
+OUT_DRAWS = "IPO323_matched_otherTEs_draws.tsv"
+
+
+def one_set(cases, pool, seed):
+    pairs = lib_match.match_pairs(cases, pool, seed=seed)
+    out = pool.loc[list(pairs.values()), ["chrom", "start", "end", "length", "compartment", "flank_te"]].copy()
+    out["matched_to"] = list(pairs.keys())
+    out["matched_to_group"] = cases.loc[list(pairs.keys()), "case_group"].to_numpy()
+    return out.reset_index().sort_values(["matched_to_group", "copy"])
 
 
 def main():
@@ -53,18 +64,28 @@ def main():
     cases = pd.concat([old, new], ignore_index=True).drop_duplicates("case").sort_values("case").set_index("case")
     pool = te[te.group == "other TEs"].sort_values("copy").set_index("copy")
     print(f"cases: " + ", ".join(f"{g} {n}" for g, n in cases.case_group.value_counts().items()))
-    pairs = lib_match.match_pairs(cases, pool)
-    out = pool.loc[list(pairs.values()), ["chrom", "start", "end", "length", "compartment", "flank_te"]].copy()
-    out["matched_to"] = list(pairs.keys())
-    out["matched_to_group"] = cases.loc[list(pairs.keys()), "case_group"].to_numpy()
-    out = out.reset_index().sort_values(["matched_to_group", "copy"])
-    out.to_csv(os.path.join(C.OUT, "IPO323_matched_otherTEs.tsv"), sep="\t", index=False, float_format="%.4g")
+    out = one_set(cases, pool, lib_match.MATCH_SEED)
+    out.to_csv(os.path.join(C.OUT, OUT_MAIN), sep="\t", index=False, float_format="%.4g")
     print(f"matched other TEs: {len(out)} for {len(cases)} cases; per group: " +
           ", ".join(f"{g} {n}" for g, n in out.matched_to_group.value_counts().items()))
     for g, d in out.groupby("matched_to_group"):
         c = cases[cases.case_group == g]
         print(f"  {g}: length median {d.length.median():.0f} vs cases {c.length.median():.0f}; accessory "
               f"{100 * (d.compartment == 'accessory').mean():.0f} % vs {100 * (c.compartment == 'accessory').mean():.0f} %")
+
+    # replicate sets: the same MATCH_DRAWS sets are reused by every test that reports a confidence interval, so the
+    # pooled intervals of different marks / flanks / genotypes rest on the same draws and stay comparable.
+    if MATCH_DRAWS:
+        reps = []
+        for k in range(1, MATCH_DRAWS + 1):
+            d = one_set(cases, pool, lib_match.MATCH_SEED + k)
+            d.insert(0, "draw", k)
+            reps.append(d)
+        r = pd.concat(reps, ignore_index=True)
+        r.to_csv(os.path.join(C.OUT, OUT_DRAWS), sep="\t", index=False, float_format="%.4g")
+        share = r.groupby("draw")["copy"].apply(lambda x: len(set(x) & set(out["copy"])) / max(len(out), 1))
+        print(f"\n{MATCH_DRAWS} replicate matched sets -> {OUT_DRAWS}; overlap with the main set: median "
+              f"{100 * share.median():.0f} % of copies (min {100 * share.min():.0f} %, max {100 * share.max():.0f} %)")
 
 
 if __name__ == "__main__":

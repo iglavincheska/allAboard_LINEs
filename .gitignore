@@ -1,0 +1,53 @@
+# ── allAboard_LINEs ───────────────────────────────────────────────────────
+# The repository holds code only. Data and rendered figures are distributed
+# through the Zenodo archive — see the README for the DOI.
+
+# ── data: inputs, intermediates, per-figure source data ───────────────────
+/input/
+/input_data/
+/intermediate_data/
+/figure_source_data/
+/figure_source_data.tar.gz
+/source_data
+/reference/
+figures/source_data
+figures/source_data_renumbered
+
+# ── generated output ──────────────────────────────────────────────────────
+figures/output
+figures/output_renumbered
+figures/FINALMainFigs/
+/FINALFINAL_supFigures/
+
+# ── release staging + local run state (not part of the code release) ──────
+/_release/
+/_release_final/
+/work/
+/env/
+
+# ── tool state and caches ─────────────────────────────────────────────────
+.snakemake/
+__pycache__/
+*.pyc
+*.pyo
+.Rproj.user/
+.Rhistory
+
+# ── editor and OS noise ───────────────────────────────────────────────────
+.DS_Store
+._*
+~$*
+*~
+
+# ── superseded working copies ─────────────────────────────────────────────
+figures/_old_figures/
+*(from backup)*
+*.bak
+*.orig
+
+# ── bulky artefacts (deposited via Zenodo, not git) ───────────────────────
+*.xlsx
+*.pdf
+*.png
+*.tsv
+*.docx

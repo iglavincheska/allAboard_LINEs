@@ -6,8 +6,10 @@
 # Needs: minimap2 on the PATH (local conda env).
 # Run:   bash /Users/iglavinchesk/allAboard_LINEs/local/PART3/CHIP_00a_paf.sh
 set -euo pipefail
-G=/Users/iglavinchesk/WP2/data/00_genomes/post_evol_assemblies/ragtag
-O=/Users/iglavinchesk/WP2/FINAL/local/out/CHIP
+WP2_ROOT=${WP2_ROOT:-/Users/iglavinchesk/WP2}
+LOCAL_OUT=${LOCAL_OUT:-"$WP2_ROOT/FINAL/local/out"}
+G="$WP2_ROOT/data/00_genomes/post_evol_assemblies/ragtag"
+O="$LOCAL_OUT/CHIP"
 T=4
 WT=$G/IPO323_WT_parent.clean.fasta
 mkdir -p "$O"

@@ -1,0 +1,47 @@
+# Local run: use the conda environments that already exist on this machine
+# and the system R, so nothing has to be solved or downloaded.
+#
+#   cd local
+#   snakemake --use-conda --configfile config.local.yaml --cores 8 tables
+#
+# --use-conda is still needed: the values under conda_envs are names of
+# existing environments rather than yaml files, so Snakemake activates them
+# instead of creating anything.
+#
+# This file is for reproducing the paper on this machine.  config.yaml is the
+# one that ships: it builds envs/*.yaml from specification so the archive runs
+# somewhere else.  Keep them separate rather than editing one back and forth.
+
+input_dir: "../input_data"
+# Analysis intermediates.  Separate from figures/source_data, which holds
+# only the per-figure source data that is deposited.  Nothing here is
+# deposited; delete the directory to force a clean rebuild.
+work_dir: "../work"
+figures_dir: "../figures"
+figure_source_dir: "../figure_source_data"
+
+# Absolute path required whenever an R rule resolves to no conda environment,
+# which under named_envs is every R rule with a null entry below.  This R has
+# DESeq2, ashr, regioneR, GenomicRanges and the tidyverse stack installed, and
+# it has Arial -- so the figures come out in the published typeface, which the
+# conda R cannot do.  This is also the R that produced the published numbers.
+rscript: "/usr/local/bin/Rscript"
+
+named_envs: true
+conda_envs:
+  py: syri              # python scripts, figures, tables (pandas, scipy, statsmodels, matplotlib, pyBigWig, openpyxl, curveball)
+  seq: macs3            # LINE_01 / 03 / 04 / 05 (BLAST+, HMMER, MAFFT)
+  meme: macs3           # MOTIF_01 / 02 (MEME suite, BLAST+)
+  minimap2: tremolo_test   # CHIP_00a
+  te_merge: tremolo_test   # te_merge_pipeline (snakemake + minimap2)
+  deseq2: null          # RNA_01 / 04 / 06 / 07 -> system Rscript above
+  regioner: null        # INS_01 -> system Rscript above
+  r_wwpop: null         # Figure 5a-d, Supp Fig 12 -> system Rscript above.
+                        # Needed explicitly: a missing key would also give
+                        # null, but then it would be an accident rather than
+                        # a decision, and the tidyverse stack is only in the
+                        # system R.
+
+# Figure 5 / Supp Fig 12 population inputs.
+pop_data: "../input_data/WWpopulation"
+pop_annot: "../input_data/WWpopulation/annotations"

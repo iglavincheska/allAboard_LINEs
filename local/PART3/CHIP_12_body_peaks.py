@@ -33,6 +33,7 @@ BODY = os.path.join(C.OUT, "IPO323_lines_body_per_copy.tsv")
 OWN = {C.WT_P: "2wtParent", C.WT_E: "2own", C.D_P: "2own", C.D_E: "2own"}
 MIN_MAPPABLE_BP = 200
 MARKED_PCT = 50
+MATCHED = "other TEs"              # reference group of the change-vs-matched test
 GROUPS = ["new insertion", "passenger: expressed, no 5mC gain", "passenger: expressed, 5mC gain",
           "passenger: not expressed", "other TEs"]
 
@@ -119,11 +120,42 @@ def main(reads):
                 mkp.append({"line": ln, "mark": m, "group_a": ga, "group_b": gb, "n_a": len(A), "n_b": len(B),
                             "pct_marked_a": 100 * ka / len(A), "pct_marked_b": 100 * kb / len(B),
                             "P_fisher": stats.fisher_exact([[ka, len(A) - ka], [kb, len(B) - kb]]).pvalue})
+    # parent -> evolved change per copy, per genotype / mark / group: the paired test of the change and the
+    # change against the matched other TEs, with the columns of IPO323_flank_peak_change.tsv so the body and the
+    # flank panels report the same two tests (Supp Fig 7b / Supp Fig 8b)
+    ch = []
+    for gt, (par, ev) in C.PAIRS.items():
+        P_, E_ = d[d.line == par], d[d.line == ev]
+        for m in C.MARKS:
+            for metric, cc in (("all_bp", f"pct_{m}"), ("mappable_bp", f"pctmap_{m}")):
+                j = P_[["copy_id", "group", cc]].merge(E_[["copy_id", cc]], on="copy_id",
+                                                       suffixes=("_par", "_ev")).dropna()
+                if j.empty:
+                    continue
+                j = j.assign(delta=j[f"{cc}_ev"] - j[f"{cc}_par"])
+                ref = j.loc[j.group == MATCHED, "delta"]
+                for gr in GROUPS:
+                    x = j[j.group == gr]
+                    if len(x) < 3:
+                        continue
+                    row = {"genotype": gt, "mark": m, "group": gr, "metric": metric, "reads": reads, "n": len(x),
+                           "parent_pct": x[f"{cc}_par"].mean(), "evolved_pct": x[f"{cc}_ev"].mean(),
+                           "change_pct_points": x.delta.mean(),
+                           "change_se": x.delta.std(ddof=1) / np.sqrt(len(x)),
+                           "median_change": x.delta.median(),
+                           "P_paired_wilcoxon": stats.wilcoxon(x[f"{cc}_ev"], x[f"{cc}_par"]).pvalue
+                           if x.delta.abs().sum() > 0 else np.nan}
+                    row["P_change_vs_matched_MWU"] = (stats.mannwhitneyu(x.delta, ref).pvalue
+                                                      if gr != MATCHED and len(ref) else np.nan)
+                    ch.append(row)
+    CH = pd.DataFrame(ch)
+    for c_ in ("P_paired_wilcoxon", "P_change_vs_matched_MWU"):      # BH within metric and mark, as reported
+        CH[c_ + "_BH"] = CH.groupby(["metric", "mark"], dropna=False)[c_].transform(lambda s: S.bh(s))
     PW, MKP = pd.DataFrame(pw), pd.DataFrame(mkp)
     PW["P_stratified_BH"] = S.bh(PW.P_stratified)
     MKP["P_fisher_BH"] = S.bh(MKP.P_fisher)
     for t, name in ((pd.DataFrame(g), "peaks_groups"), (PW, "peaks_pairwise"), (pd.DataFrame(mk), "marked"),
-                    (MKP, "marked_pairwise")):
+                    (MKP, "marked_pairwise"), (CH, "peak_change")):
         t.to_csv(os.path.join(C.OUT, f"IPO323_lines_body_{name}{suf}.tsv"), sep="\t", index=False, float_format="%.5g")
     print(f"{reads}: " + pd.DataFrame(mk).pivot_table(index="group", columns=["mark", "line"], values="pct_marked")
           .round(0).to_string())

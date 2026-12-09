@@ -1,0 +1,14 @@
+# python scripts of PART1-4 and the figure / table scripts
+channels: [conda-forge, bioconda]
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - scipy
+  - statsmodels
+  - matplotlib
+  - pybigwig
+  - openpyxl
+  - pypdf
+  - pyyaml
+  - pip

@@ -1,0 +1,6 @@
+# PART1/te_merge_pipeline (its own Snakefile): snakemake + minimap2 + python (no extra packages)
+channels: [conda-forge, bioconda]
+dependencies:
+  - python=3.12
+  - snakemake-minimal
+  - minimap2
