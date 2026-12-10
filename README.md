@@ -4,6 +4,14 @@ Everything needed to rebuild Figures 1–5, Supplementary Figures 1–14 and
 Supplementary Tables 2–10 of the paper, from the point where the
 sequencing data have already been processed on the HPC cluster.
 
+The full pipeline is runnable as a pipeline for the HPC and local analysis
+separately. Figures are plotted from source data by single scripts associated
+with their cited number in the paper. Only the TrEMOLO analysis is done separately
+and the modified fork is available at (https://github.com/iglavincheska/TrEMOLO), 
+and is shipped with the Zenodo archive as input data (10.5281/zenodo.24835460).
+
+The pipeline with all input data is available at 10.5281/zenodo.24835460.
+
 ## Quick start
 
 ```bash
@@ -42,70 +50,46 @@ build_full_pipeline.sh   how this directory was assembled
 `PART2` → LINE insertions, sequence groups, RNA-seq. 
 `PART3` → mappability, ChIP-seq, permutation tests. 
 `PART4` → gene-level effects, motifs, phenotypes, MFS1.
-`PART5` is a placeholder the workflow iterates, the analysis part for 
-PART5 is done within the figure scripts.
+`PART5` MFS1, and the rest of the analysis part for PART5 is done 
+within the figure scripts.
 
 
-## Inputs
+## Analysis steps
 
-`PART1` 
-1) (full_pipeline/input_data/PART1/0_invitro_postevol/1_data/0_rawData/OGparents) 
-- Raw phenotyping data for calculating K and r of parent lines. Datasets 
-include other strains tested in preliminary analysis and other conditions. 
-Only 18C, IPO323, ST99CH_3D7, IR01_26b and IR01_48b are used.
-2) (full_pipeline/input_data/PART1/data/00_genomes) 
-- New genome assemblies for the WT-parents and IPO323 evolved lines used in 
-this study with Earl Grey TE annotations.
-3) (full_pipeline/input_data/PART1/data/09_PacBio/FINAL/5mC) 
-- Processed CpG 5mC bigWig files from HiFi reads for each parent and evolved line.
-4) (full_pipeline/input_data/PART1/data/09_PacBio/FINAL/SVs/novel)
-- SVs in each evolved line filtered for ones also present in the parent.
-5) (full_pipeline/input_data/PART1/TrEMOLO)
-- TrEMOLO results are computed previously through TrEMOLO fork pipeline 
-(https://github.com/iglavincheska/TrEMOLO). TrEMOLO uses raw reads.
+Below is a list of the main steps in analysis and important thresholds/filters used,
+but is not exhaustive.
 
-`PART2`
-1) (full_pipeline/input_data/PART2/data/05_RNAseq/FINAL/3_TElocal)
-- Gene and TE counts from RNAseq TElocal analysis per TE copy.
-2) (full_pipeline/input_data/PART2/data/05_RNAseq/FINAL/3_TEcount)
-- Gene and TE counts from RNAseq TEcount analysis on TE family level.
-3) (full_pipeline/input_data/PART2/data/05_RNAseq/FINAL/5_featureCounts)
-- Read counts for uniquelly aligned and all aligned reads.
-4) (full_pipeline/input_data/PART2/TrEMOLO)
-- Fasta sequences from TrEMOLO inserts
-5) (full_pipeline/input_data/PART2/*.hmm)
-- Protein domains for the LINE endonuclease and reverse transcriptase.
+### PART1 — Parent genomes: structural variants, TE insertions, methylation, SNPs
+- Call pbsv structural variants on the PacBio HiFi assemblies (parental and evolved) against the WT-parent assembly (`TE_00`, `TE_01`).
+- Keep TE-sized INS/DEL/DUP events (200–20,000 bp), annotate each by aligning the SV sequence to the TE consensus library with minimap2 (`asm20`, best hit) at ≥70% identity and ≥80% query coverage, and merge with TrEMOLO calls (`te_merge_pipeline`).
+- Quantify 5mC methylation per CpG and per TE copy in the parents, split by Dim2 status (active vs inactive) (`5mC_01/02/03`).
+- Measure post-evolution 5mC and build the evolved-lines table (`EV_01/02`).
+- Compute the per-sample SNP sequence-context / trinucleotide spectrum (`SNP_01`).
+- Fit ancestor growth curves (`PHENO_00`).
 
-`PART3`
-1) (full_pipeline/input_data/PART3/data/08_ChIPseq/FINAL/2own)
-- Processed ChIPseq bigwigs (log2 (ChIP/input) and RPGC 1x normalization without input)
-mapped to each own assembly. 
-2) (full_pipeline/input_data/PART3/data/08_ChIPseq/FINAL/2wtParent)
-- Same but reads mapped to the WT-IPO323 parent.
+### PART2 — TE/LINE families, mappability, expression
+- Group insertions into TE families and resolve the focal LINE family (engine copies, strain and expressed-copy alignments, group MSA and robustness) (`LINE_00–07`).
+- Build a k-mer mappability track (`MAP_01`).
+- Run DESeq2 differential expression, TE expression, TPM and QC/PCA (`RNA_01–05`), plus TEcount/TEtranscripts family-level TE expression (`RNA_07`).
 
-`PART4`
-1) (full_pipeline/input_data/PART4/0_invitro_postevol)
-- in vitro phenotyping of post-evolution lines with each parent in the same batch.
-2) (full_pipeline/input_data/PART4/1_inplanta_postevol)
-- Same for in planta phenotyping
-3) (full_pipeline/input_data/PART4/2_ec50_postevol)
-- Same for EC50
+### PART3 — ChIP chromatin and insertion–chromatin association
+- ChIP preprocessing: PAF alignment, read mappability, matched control TEs and lifted copies (`CHIP_00a–d`).
+- Genome-normalize ChIP signal and profile TE-body and flanking chromatin (`CHIP_01/04/06/10/12`), with post-evolution correlation (`CHIP_03`).
+- Test insertion–chromatin-state association by permutation with regioneR (`INS_01`).
 
-`PART5`
-Data from part 5 comes from previously published papers, here we include a subset
-and consensus fasta files to ensure the pipeline is self-contained and reproducible.
-1) (full_pipeline/input_data/PART4/data/MFS1)
-- Consensus fasta files from MFS1 amplicon sequencing from Neau et al. 2025
-2) (full_pipeline/input_data/WWpopulation/allIsolatesAssigned.subset.tsv.gz)
-- Subset of the columns from the TE population calling .vcf from Baril et al. 2024
+### PART4 — Gene effects, motifs, phenotype
+- Identify genes near insertions and compare matched gene effects (`CHIP_11`, `GENE_01/02`).
+- Scan consensus motifs and test enrichment with MEME/SEA (`MOTIF_01/02`).
+- Build phenotype tables and the ancestor Dim2 effect (`PHENO_01/02`), and run post-evolution DESeq2 (`RNA_06`).
 
-```bash
-sort figures/source_data/Fig5/amplicons_vs_mfs1ref.tsv > /tmp/a
-sort <regenerated copy>                                > /tmp/b
-diff /tmp/a /tmp/b
-```
+### PART5 — MFS1 and worldwide population (Fig 5, Suppl. Fig 12)
+- BLAST the MFS1 fungicide-target amplicons against the MFS1 reference (e-value 1e-3) and the TE library (e-value 10), oriented to the reference (`MFS1_01`).
+- Place insertions in the global panel (~1,570 assigned isolates): TE presence/absence joined to population-cluster assignment, for Fig 5a–d and Suppl. Fig 12.
 
-## What the workflow builds, and what it does not
+Figures and supplementary tables are assembled from these outputs via the `figures` and `tables` Snakemake targets.
+
+
+## What the workflow builds
 
 Generated: Figures 1–5, Supplementary Figures 1–14, Supplementary
 Tables 2–10, and each figure's source data under
@@ -122,8 +106,7 @@ Outputs that no figure or table reads but the text cites, built by the
 - `figures/source_data_renumbered/F_STable4/F_STable4b_IPO323_expressed_copies.tsv`
   — per-copy expression of the IPO323 fam_1058/148/164/1222 copies.
   Cited in the Supplementary Notes for the bounds on the number of
-  expressed copies; it is **not** a missing block of Supplementary
-  Table 4, which reports the per-genome counts only.
+  expressed copies.
 
 ## Environments
 
@@ -140,5 +123,3 @@ in `config.yaml`:
 | `regioner` | `INS_01` — regioneR, GenomicRanges |
 | `te_merge` | the TE merge sub-workflow |
 | `r_wwpop` | Figure 5a–d and Supplementary Figure 12 — tidyverse and the rest of the R plotting stack |
-
-
